@@ -1,0 +1,23 @@
+# Maintainer: MegalithOfficial
+# The release workflow fills in pkgver and the checksum.
+pkgname=trilith-bin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Widgets for the desktop that run in a WebAssembly sandbox'
+arch=('x86_64')
+url='https://github.com/MegalithOfficial/trilith'
+license=('GPL-3.0-only' 'MIT' 'OFL-1.1')
+depends=('glibc' 'hicolor-icon-theme' 'libgcc' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'vulkan-icd-loader' 'wayland')
+optdepends=('rustup: build your own widgets')
+provides=('trilith')
+conflicts=('trilith')
+options=('!strip' '!debug')
+source=("$url/releases/download/v$pkgver/trilith-$pkgver-linux-x86_64.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+    cd "trilith-$pkgver-linux-x86_64"
+    install -Dm755 bin/trilith -t "$pkgdir/usr/bin"
+    cp -r --no-preserve=ownership share "$pkgdir/usr/"
+    mv "$pkgdir/usr/share/licenses/trilith" "$pkgdir/usr/share/licenses/$pkgname"
+}

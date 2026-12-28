@@ -18,32 +18,45 @@ env:
   CARGO_PROFILE_TEST_DEBUG: '0'
 
 jobs:
-  checks:
-    name: Lint, build and test
+  style:
+    name: Formatting and scripts
     runs-on: ubuntu-24.04
-    container: archlinux:base-devel
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
+    timeout-minutes: 10
     steps:
-      - name: Install build dependencies
-        run: |
-          pacman -Syu --noconfirm --needed \
-            git rustup fontconfig freetype2 libxcb libxkbcommon libxkbcommon-x11 wayland
-          rustup toolchain install stable --profile minimal \
-            --component clippy,rustfmt --target wasm32-wasip3
-          rustup default stable
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Check formatting
-        run: cargo fmt --all --check
-      - name: Run Clippy
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - name: Build the SDKs, widgets, designs and examples
+      - run: rustup toolchain install stable --profile minimal --component rustfmt
+      - run: cargo +stable fmt --all --check
+      - run: shellcheck packaging/*.sh
+
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+  test:
+    name: Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      # The tests run some of them.
+      - name: Build the widgets, designs and examples
         run: |
           cargo build --locked --release --target wasm32-wasip3 --workspace \
             --exclude trilith-desktop --exclude trilith-runtime
-      - name: Run tests
-        run: cargo test --locked
+      - run: cargo test --locked --workspace --no-fail-fast
+
+  package:
+    name: Package
+    uses: ./.github/workflows/package.yml

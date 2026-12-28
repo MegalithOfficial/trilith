@@ -1,0 +1,112 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Compare the tag with Cargo.toml
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+
+  package:
+    needs: version
+    uses: ./.github/workflows/package.yml
+
+  publish:
+    name: Publish on GitHub
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: trilith-linux-x86_64
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum trilith-*.tar.gz > SHA256SUMS
+          options=()
+          if [[ $GITHUB_REF_NAME == *-* ]]; then
+            options+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" trilith-*.tar.gz SHA256SUMS \
+            --verify-tag --generate-notes --title "$GITHUB_REF_NAME" "${options[@]}"
+
+  aur:
+    name: Publish on the AUR
+    needs: publish
+    # Versions there can't have a hyphen.
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    timeout-minutes: 10
+    env:
+      KEY: ${{ secrets.AUR_SSH_KEY }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Look for the key
+        id: key
+        run: |
+          if [[ -n $KEY ]]; then
+            echo "there=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The secret AUR_SSH_KEY isn't set, so the AUR stays as it is."
+          fi
+      - if: steps.key.outputs.there
+        run: pacman -Syu --noconfirm git openssh
+      - if: steps.key.outputs.there
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - if: steps.key.outputs.there
+        uses: actions/download-artifact@v8
+        with:
+          name: trilith-linux-x86_64
+      - if: steps.key.outputs.there
+        name: Push the package
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          sum=$(sha256sum "trilith-$version-linux-x86_64.tar.gz" | cut -d' ' -f1)
+
+          install -dm700 ~/.ssh
+          install -m600 /dev/null ~/.ssh/aur
+          printf '%s\n' "$KEY" > ~/.ssh/aur
+          ssh-keyscan -t ed25519 aur.archlinux.org > ~/.ssh/aur-host
+          # The fingerprint on https://aur.archlinux.org
+          fingerprint=$(ssh-keygen -lf ~/.ssh/aur-host | cut -d' ' -f2)
+          [[ $fingerprint == SHA256:RFzBCUItH9LZS0cKB5UE6ceAYhBD5C8GeOBip8Z11+4 ]]
+          # Not ~: ssh ignores HOME, which GitHub changes in containers.
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/aur -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/aur-host"
+
+          git clone ssh://aur@aur.archlinux.org/trilith-bin.git aur
+          sed -e '/^# The release workflow/d' -e "s/^pkgver=.*/pkgver=$version/" \
+            -e "s/^sha256sums=.*/sha256sums=('$sum')/" packaging/aur/PKGBUILD > aur/PKGBUILD
+          useradd builder
+          chown -R builder aur
+          info=$(cd aur && sudo -u builder makepkg --printsrcinfo)
+          printf '%s\n' "$info" > aur/.SRCINFO
+          chown -R root aur
+          cd aur
+          git add PKGBUILD .SRCINFO
+          git diff --cached --quiet && exit
+          git -c user.name=MegalithOfficial \
+            -c user.email=MegalithOfficial@users.noreply.github.com \
+            commit -m "Update to $version"
+          git push origin HEAD:master

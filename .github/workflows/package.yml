@@ -1,0 +1,101 @@
+name: Package
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    name: Linux archive
+    runs-on: ubuntu-24.04
+    # Its glibc is the oldest one the archive runs on.
+    container: ubuntu:22.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends \
+            build-essential ca-certificates curl git pkg-config python3 \
+            libfontconfig-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
+            sh -s -- -y --profile minimal --default-toolchain stable --target wasm32-wasip3
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: packaging/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: trilith-linux-x86_64
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  install:
+    name: Install on ${{ matrix.image }}
+    needs: archive
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:22.04
+            setup: apt-get update && apt-get install -y libxkbcommon-x11-0
+          - image: debian:12
+            setup: apt-get update && apt-get install -y libxkbcommon-x11-0
+          - image: fedora:latest
+            setup: dnf install -y tar gzip libxkbcommon-x11
+          - image: opensuse/tumbleweed
+            setup: zypper --non-interactive install tar gzip libxkbcommon-x11-0
+    steps:
+      - run: ${{ matrix.setup }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: trilith-linux-x86_64
+      - run: |
+          tar -xzf trilith-*.tar.gz
+          cd trilith-*/
+          ./install.sh
+          "$HOME/.local/bin/trilith" --version
+          ./install.sh --uninstall
+          test ! -e "$HOME/.local/lib/trilith"
+
+  arch:
+    name: Arch package
+    needs: archive
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    timeout-minutes: 10
+    steps:
+      - run: pacman -Syu --noconfirm namcap desktop-file-utils
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: trilith-linux-x86_64
+          path: packaging/aur
+      - name: Build and install the package
+        working-directory: packaging/aur
+        run: |
+          # makepkg takes the archive that is here instead of the released one.
+          archive=$(echo trilith-*.tar.gz)
+          version=${archive#trilith-}
+          version=${version%-linux-*}
+          sed -i "s/^pkgver=.*/pkgver=$version/" PKGBUILD
+          useradd builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+          chown -R builder .
+          sudo -u builder makepkg --syncdeps --install --noconfirm
+          trilith --version
+          desktop-file-validate /usr/share/applications/dev.megalith.Trilith.desktop
+          namcap PKGBUILD ./*.pkg.tar.zst

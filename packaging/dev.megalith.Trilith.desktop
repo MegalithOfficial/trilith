@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Trilith
+Comment=Widgets for your desktop
+Exec=trilith
+Icon=dev.megalith.Trilith
+Terminal=false
+Categories=Utility;
+Keywords=widget;desktop;clock;calendar;
+StartupNotify=false
+Actions=arrange;
+
+[Desktop Action arrange]
+Name=Edit Desktop
+Exec=trilith arrange

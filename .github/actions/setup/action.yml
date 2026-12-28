@@ -1,0 +1,15 @@
+name: Set up Rust
+description: Installs Rust and the libraries Trilith links to on Ubuntu
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install --yes --no-install-recommends \
+          libfontconfig-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+        rustup toolchain install stable --profile minimal \
+          --component clippy --target wasm32-wasip3
+        rustup default stable
+    - uses: Swatinem/rust-cache@v2
