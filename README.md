@@ -1,6 +1,15 @@
-# <img src="docs/trilith-puzzle.svg" width="36" alt=""> Trilith
+<div align="center">
 
-Widgets for your Linux desktop, in the look you like.
+<img src="docs/trilith-puzzle.svg" width="112" alt="">
+
+# Trilith
+
+**Beautiful widgets for your Linux desktop.**<br>
+Pick a style, drag them into place, or make your own.
+
+[Install](#install) &nbsp;•&nbsp; [Features](#features) &nbsp;•&nbsp; [Releases](https://github.com/MegalithOfficial/trilith/releases) &nbsp;•&nbsp; [Sponsor](https://github.com/sponsors/MegalithOfficial)
+
+</div>
 
 ![The same widgets in three styles: Glass, Blocks and Ink](docs/widgets.gif)
 
@@ -24,7 +33,7 @@ On other distributions, download the archive from the
 [latest release](https://github.com/MegalithOfficial/trilith/releases/latest),
 extract it and run `./install.sh`.
 
-Trilith needs a Wayland desktop such as KDE Plasma, Sway or Hyprland.
+Trilith runs on KDE Plasma, GNOME, XFCE, MATE, Sway, Hyprland and other Linux desktops, on Wayland and X11.
 
 ### From source
 
