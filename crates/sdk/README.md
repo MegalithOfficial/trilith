@@ -63,3 +63,7 @@ trilith dev .
 
 To give a widget a look of its own, use
 [`trilith-design`](https://crates.io/crates/trilith-design).
+
+## License
+
+[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), whichever you prefer.

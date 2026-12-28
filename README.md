@@ -52,6 +52,10 @@ Right-click a widget and choose **Edit desktop** to add, move or resize widgets.
 
 [GPL-3.0-only](LICENSE) © 2026 MegalithOfficial.
 
+The crates for making widgets, [`trilith`](crates/sdk), [`trilith-design`](crates/design)
+and [`trilith-icons`](crates/icons), use the MIT License or Apache License 2.0, whichever
+you prefer. Your widgets can have any license.
+
 [Phosphor](crates/icons/assets/LICENSE) and [Octicons](crates/icons/assets/LICENSE-octicons)
 use the MIT License. IBM Plex Sans, Bricolage Grotesque and Arimo use the SIL Open Font License.
 

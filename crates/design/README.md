@@ -25,3 +25,7 @@ trilith_design::design!(draw);
 ```
 
 Widgets themselves are written with [`trilith`](https://crates.io/crates/trilith).
+
+## License
+
+[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), whichever you prefer.
