@@ -38,7 +38,6 @@ fn sky(hour: f32) -> [Color; 4] {
     std::array::from_fn(|index| mix(from[index], to[index], part))
 }
 
-/// A hill that fills the bottom of the tile, including its round corners.
 fn hill(w: f32, h: f32, radius: f32, left: f32, right: f32, bump: f32) -> Layer {
     let k = radius * 0.45;
     path(|p| {
@@ -58,7 +57,6 @@ fn draw(Time { now, hours24 }: Time, place: &Place) -> Scene {
     let [top, horizon, far, near] = sky(hour);
     let day = (RISE..SET).contains(&hour);
 
-    // The sun by day and the moon by night cross on the same arc.
     let part = if day {
         (hour - RISE) / (SET - RISE)
     } else {
@@ -73,7 +71,6 @@ fn draw(Time { now, hours24 }: Time, place: &Place) -> Scene {
         (hour, false) => (hour + 11) % 12 + 1,
     };
     let stars = (0..26).filter(|_| !day).map(|index| {
-        // Scattered, but the same every time.
         let spread = |step: f32| (index as f32 * step).fract();
         let size = 0.7 + spread(0.37) * 1.1;
         circle(size)
@@ -96,7 +93,6 @@ fn draw(Time { now, hours24 }: Time, place: &Place) -> Scene {
     let body = if day {
         circle(size)
     } else {
-        // Round on one side and hollow on the other.
         let r = size;
         path(|p| {
             p.start(0., -r)
@@ -111,7 +107,6 @@ fn draw(Time { now, hours24 }: Time, place: &Place) -> Scene {
         .add(rect(w, h).radius(28.).fill(gradient(top, horizon)))
         .extend(stars)
         .add(
-            // The clip keeps its light out of the round corners at the bottom.
             group([rise(circle(size * 3.2)).name("glow").fill(radial(
                 light.alpha(if day { 0.55 } else { 0.3 }),
                 light.alpha(0.),

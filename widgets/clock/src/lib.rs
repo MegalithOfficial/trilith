@@ -5,7 +5,6 @@ struct Clock {
     seconds: bool,
 }
 
-/// What designs get.
 #[derive(Serialize)]
 struct Time<'a> {
     now: &'a Moment,

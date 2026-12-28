@@ -1,5 +1,3 @@
-//! Requests on behalf of widgets.
-
 use crate::{
     bindings::trilith::widget::data::{Method, Request, Response},
     manifest::Permissions,
@@ -14,7 +12,7 @@ const MOST_REDIRECTS: usize = 5;
 static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(20)))
-        // Followed by hand, to check every host on the way.
+        // Followed by hand, to check the host of every redirect.
         .max_redirects(0)
         .http_status_as_error(false)
         .user_agent("trilith")
@@ -22,8 +20,7 @@ static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
         .into()
 });
 
-/// Something the runtime signs requests with. It only ever goes to its own
-/// hosts, whatever a widget asks for.
+/// It is only sent to its own hosts, whatever a widget asks for.
 #[derive(Clone, Debug)]
 pub struct Secret {
     pub hosts: Vec<String>,
@@ -43,7 +40,6 @@ pub fn secrets() -> Secrets {
     )])
 }
 
-/// Checks everything that can be checked without sending.
 pub fn check(request: &Request, permissions: &Permissions, secrets: &Secrets) -> Result<Url> {
     let url = Url::parse(&request.url).context("that isn't a web address")?;
     ensure!(
@@ -68,7 +64,7 @@ pub fn check(request: &Request, permissions: &Permissions, secrets: &Secrets) ->
     Ok(url)
 }
 
-/// Blocks: run it on a thread that may.
+/// Blocks.
 pub fn send(request: &Request, permissions: &Permissions, secrets: &Secrets) -> Result<Response> {
     let mut url = check(request, permissions, secrets)?;
     let mut method = request.method;
@@ -145,7 +141,6 @@ fn read(secret: &Secret) -> Result<String> {
     Ok(String::from_utf8(output.stdout)?.trim().to_owned())
 }
 
-/// A picture for a face, for example an album cover.
 pub fn picture(url: &str) -> Result<Vec<u8>> {
     if let Ok(url) = Url::parse(url)
         && url.scheme() == "file"

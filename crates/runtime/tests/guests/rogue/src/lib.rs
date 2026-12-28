@@ -99,7 +99,6 @@ impl Widget for Rogue {
                 "waiting".into()
             }
         };
-        // Named, so that two refusals in a row can be told apart.
         self.said = match said.as_str() {
             "waiting" => said,
             _ => format!("{attempt}: {said}"),

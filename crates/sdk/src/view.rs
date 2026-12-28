@@ -1,6 +1,3 @@
-//! What a widget shows. The names match `trilith.wit`; here the parts nest and
-//! carry the widget's own messages, which [`Handlers`] turns into numbers.
-
 use crate::bindings::trilith::widget::view as wire;
 use std::rc::Rc;
 pub use trilith_icons::Icon;

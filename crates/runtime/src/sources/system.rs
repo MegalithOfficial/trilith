@@ -1,5 +1,3 @@
-//! Readings of this computer. Each blocks for a moment at most.
-
 use crate::bindings::trilith::widget::data::{
     Battery, Disk, Graphics, Memory, Network, Processor, Server,
 };
@@ -97,7 +95,8 @@ impl NetworkMeter {
             let Some((name, values)) = line.split_once(':') else {
                 continue;
             };
-            // Only real devices, or traffic in containers and VPNs counts twice.
+            /* Bridges and VPNs carry the traffic of real devices, which would
+            count twice. */
             if !fs::exists(format!("/sys/class/net/{}/device", name.trim())).unwrap_or(false) {
                 continue;
             }
@@ -143,7 +142,7 @@ pub fn battery() -> Result<Option<Battery>> {
     };
     Ok(entries.flatten().find_map(|entry| {
         let read = |name| fs::read_to_string(entry.path().join(name)).ok();
-        // Mice and headsets report a battery too, with the scope "Device".
+        // Mice and headsets are batteries with the scope "Device".
         if read("type")?.trim() != "Battery" || read("scope").is_some_and(|s| s.trim() == "Device")
         {
             return None;
@@ -177,7 +176,7 @@ impl GraphicsMeter {
                     .map(|celsius| celsius as f32),
             });
         }
-        // AMD reports the same through sysfs.
+        // amdgpu reports this through sysfs.
         (0..4)
             .find_map(|card| {
                 let read = |name| number(&format!("/sys/class/drm/card{card}/device/{name}"));
@@ -192,7 +191,6 @@ impl GraphicsMeter {
     }
 }
 
-/// Programs of this user that listen on a port.
 pub fn servers() -> Result<Vec<Server>> {
     let mut ports = HashMap::new();
     for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
@@ -215,7 +213,6 @@ pub fn servers() -> Result<Vec<Server>> {
     let mut servers = BTreeMap::new();
     for process in fs::read_dir("/proc")?.flatten() {
         let path = process.path();
-        // Fails for other users' processes, which is what we want.
         let Ok(files) = fs::read_dir(path.join("fd")) else {
             continue;
         };

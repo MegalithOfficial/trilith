@@ -1,6 +1,3 @@
-//! Fetches what widgets subscribe to. Widgets that want the same thing share
-//! one fetch, and a source nobody listens to stops.
-
 pub mod media;
 mod system;
 
@@ -24,7 +21,6 @@ use tokio::sync::{Notify, watch};
 
 pub type Latest = Option<Result<Value, String>>;
 
-/// A running source. It stops when the last one of these is dropped.
 pub struct Feed {
     latest: watch::Sender<Latest>,
     again: Arc<Notify>,
@@ -36,7 +32,6 @@ impl Feed {
         self.latest.subscribe()
     }
 
-    /// Fetch again now.
     pub fn refresh(&self) {
         self.again.notify_one();
     }
@@ -73,7 +68,6 @@ impl Sources {
         self.secrets.clone()
     }
 
-    /// Subscribes `widget` to a source, if its manifest allows that.
     pub fn subscribe(
         &self,
         source: &Source,
@@ -83,7 +77,6 @@ impl Sources {
         permit(source, &widget.permissions, &self.secrets)?;
         let key = match source {
             Source::Kept(name) => kept(owner(widget, instance), name),
-            // Everyone has their own idea of a request.
             Source::Http(_) => format!("{} {source:?}", widget.id),
             _ => format!("{source:?}"),
         };
@@ -119,7 +112,6 @@ impl Sources {
         Ok(feed)
     }
 
-    /// The last response, so a widget has something to show right after login.
     fn remembered(&self, source: &Source, key: &str) -> Latest {
         let Source::Http(_) = source else {
             return None;
@@ -209,7 +201,6 @@ impl Sources {
         Box::new(move || web::send(&request, &permissions, &secrets).map(Value::Http))
     }
 
-    /// Tells everyone who subscribed to a kept value that it changed.
     pub fn kept(&self, owner: Owner, name: &str) {
         let key = kept(owner, name);
         let feeds = self
@@ -229,7 +220,6 @@ fn owner<'a>(widget: &'a Manifest, instance: &'a str) -> Owner<'a> {
     }
 }
 
-/// What a kept value goes by.
 fn kept(owner: Owner, name: &str) -> String {
     format!("{} {} kept {name:?}", owner.widget, owner.instance)
 }
@@ -262,7 +252,6 @@ fn permit(source: &Source, permissions: &Permissions, secrets: &Secrets) -> Resu
 
 enum Wait {
     Every(Duration),
-    /// Until the clock passes the next multiple of this many seconds.
     Clock(i64),
     Asked,
 }
@@ -291,7 +280,6 @@ async fn run(feed: Weak<Feed>, again: Arc<Notify>, read: Read, wait: Wait, done:
         }
         let result = result.map_err(|error| format!("{error:#}"));
         feed.latest.send_if_modified(|latest| {
-            // Unchanged values don't wake anyone, so nothing gets redrawn.
             let changed = latest.as_ref() != Some(&result);
             if changed {
                 *latest = Some(result);
@@ -299,7 +287,8 @@ async fn run(feed: Weak<Feed>, again: Arc<Notify>, read: Read, wait: Wait, done:
             changed
         });
 
-        // Held any longer, it would keep a source going that nobody wants.
+        /* A strong reference would keep the source running after its last
+        subscriber. */
         drop(feed);
 
         let mut time = match wait {
@@ -307,13 +296,12 @@ async fn run(feed: Weak<Feed>, again: Arc<Notify>, read: Read, wait: Wait, done:
             Wait::Clock(step) => {
                 let now = Local::now();
                 let left = step * 1000 - now.timestamp_millis().rem_euclid(step * 1000);
-                // A little late rather than early.
+                // A timer that fires slightly early would show the old minute.
                 Duration::from_millis(left as u64 + 5)
             }
             Wait::Asked => Duration::MAX,
         };
         if failures > 0 {
-            // Sooner than usual, for when the network comes back.
             time = time.min(Duration::from_secs(5 << failures.min(6)));
         }
         let asked = again.notified();
@@ -346,8 +334,7 @@ fn moment() -> Moment {
     }
 }
 
-/// Pictures that faces refer to by number, so their bytes never pass through a
-/// widget.
+/// Widgets only get the number of a picture, never its bytes.
 #[derive(Default)]
 pub struct Pictures(Mutex<Vec<Picture>>);
 
@@ -375,7 +362,6 @@ impl Pictures {
         if let Some((_, id, bytes)) = self.lock().iter().find(|(known, ..)| known == url) {
             return (!bytes.is_empty()).then_some(*id);
         }
-        // A cover that can't be loaded is remembered too, as empty.
         let bytes = web::picture(url).unwrap_or_default();
         let mut hasher = DefaultHasher::new();
         url.hash(&mut hasher);
@@ -411,7 +397,6 @@ mod tests {
         let kept = subscribe(list(), "work");
         assert!(!Arc::ptr_eq(&kept, &subscribe(list(), "home")));
 
-        // Once it has its value it waits, a kept one for as long as it takes.
         for feed in [clock, kept] {
             feed.watch().wait_for(Option::is_some).await.unwrap();
             tokio::time::sleep(Duration::from_millis(20)).await;

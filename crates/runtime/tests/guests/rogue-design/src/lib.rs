@@ -2,7 +2,6 @@
 
 use trilith_design::prelude::*;
 
-/// The rogue widget shows a clock's data.
 #[derive(Deserialize)]
 struct Moment {
     unix: i64,

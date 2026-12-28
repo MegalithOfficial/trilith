@@ -27,7 +27,7 @@
 pub mod bindings {
     #![allow(clippy::too_many_arguments)]
     wit_bindgen::generate!({
-        path: "../../wit",
+        path: "wit",
         world: "design",
         pub_export_macro: true,
         export_macro_name: "export_design",
@@ -261,7 +261,7 @@ pub fn arc(radius: f32, from: f32, to: f32) -> Layer {
     };
     let pieces = ((to - from).abs() * 8.).ceil().clamp(1., 64.);
     let step = (to - from) / pieces;
-    // How far the handles of a curve reach to follow a circle.
+    // The usual constant for an arc as a Bézier curve.
     let reach = 4. / 3. * (step * std::f32::consts::TAU / 4.).tan();
     path(|mut p| {
         let (x, y) = point(from);
@@ -369,7 +369,7 @@ pub fn field<M: serde::Serialize>(
         family: String::new(),
         size: 14.,
         color: 0xff,
-        // The runtime puts what was typed in place of this character.
+        // The runtime replaces U+0001 with what was typed.
         submit: serde_json::to_vec(&submit("\u{1}".into())).unwrap_or_default(),
     }))
 }
@@ -473,8 +473,6 @@ impl Layer {
         self
     }
 
-    // Where it is.
-
     pub fn at(mut self, x: f32, y: f32) -> Self {
         self.wire.pose.at = wire::Point { x, y };
         self
@@ -514,8 +512,6 @@ impl Layer {
         });
         self
     }
-
-    // What it looks like.
 
     pub fn fill(mut self, paint: impl Into<Paint>) -> Self {
         let paint = paint.into().0;
@@ -625,8 +621,6 @@ impl Layer {
         self
     }
 
-    // Text.
-
     pub fn font(mut self, family: &str) -> Self {
         if let wire::Content::Field(field) = &mut self.wire.content {
             field.family = family.into();
@@ -692,8 +686,6 @@ impl Layer {
     pub fn shrink(self, width: f32) -> Self {
         self.overflow(width, wire::Overflow::Shrink, 1)
     }
-
-    // How it moves.
 
     fn pose(&self, change: impl FnOnce(Self) -> Self) -> Option<wire::Pose> {
         let mut plain = self.clone();
@@ -801,7 +793,6 @@ impl Scene {
         Self::default()
     }
 
-    // Reads better in a chain than `+`.
     #[allow(clippy::should_implement_trait)]
     pub fn add(mut self, layer: Layer) -> Self {
         self.layers.push(layer);

@@ -1,7 +1,3 @@
-//! `widget.toml`: what a widget is called, what it may do and what people can
-//! set. Everything a widget can reach is in here, so it can be shown to
-//! someone before they add the widget.
-
 use crate::bindings::Setting;
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -13,21 +9,17 @@ use url::Url;
 pub struct Manifest {
     pub id: String,
     pub name: String,
-    /// One line for the catalogue, starting with a verb.
     pub about: String,
-    /// More about it, for its own page. An empty line starts a paragraph.
     #[serde(default)]
     pub description: String,
-    /// Such as `"1.2"`, for people to see.
     #[serde(default)]
     pub version: String,
     #[serde(default)]
     pub author: String,
     /// The sizes it looks right in, such as `"4x2"`. The first is the default.
     pub sizes: Vec<Size>,
-    /// Which version of its facts and messages this is. It goes up when one is
-    /// renamed or removed, so designs for the old ones aren't used. New ones
-    /// don't get in the way of old designs.
+    /// Goes up when a fact or message is renamed or removed, so designs for
+    /// older versions aren't used.
     #[serde(default = "first")]
     pub facts: u32,
     #[serde(default)]
@@ -36,16 +28,12 @@ pub struct Manifest {
     pub settings: BTreeMap<String, Declared>,
 }
 
-/// `design.toml`: which widget a design draws. There are no permissions in it,
-/// as a design can't ask for anything.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DesignManifest {
     pub id: String,
-    /// The id of the widget.
     #[serde(rename = "for")]
     pub widget: String,
-    /// The version of the widget's facts it was made for.
     #[serde(default = "first")]
     pub facts: u32,
     pub name: String,
@@ -57,7 +45,7 @@ fn first() -> u32 {
     1
 }
 
-/// Ids name files, so they have to be harmless.
+/// Ids end up in paths.
 pub fn check_id(id: &str) -> Result<()> {
     ensure!(
         !id.is_empty()
@@ -71,7 +59,6 @@ pub fn check_id(id: &str) -> Result<()> {
 }
 
 impl DesignManifest {
-    /// Whether it can draw this widget.
     pub fn check(&self, widget: &Manifest) -> Result<()> {
         ensure!(
             self.widget == widget.id,
@@ -110,7 +97,6 @@ impl DesignManifest {
     }
 }
 
-/// A size in grid cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
 pub struct Size {
@@ -156,9 +142,7 @@ pub struct Permissions {
     pub system: Vec<System>,
     /// Hosts it may talk to, over HTTPS. `"*.example.com"` covers subdomains.
     pub hosts: Vec<String>,
-    /// Secrets the runtime may sign its requests with.
     pub secrets: Vec<String>,
-    /// See and control what is playing.
     pub media: bool,
     pub notify: bool,
 }
@@ -187,7 +171,6 @@ impl Access {
     }
 }
 
-/// A setting, from which the settings window makes a control.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Declared {
@@ -270,7 +253,6 @@ impl Permissions {
         })
     }
 
-    /// What to tell people before they add the widget.
     pub fn describe(&self) -> Vec<Access> {
         let mut lines = Vec::new();
         for host in &self.hosts {

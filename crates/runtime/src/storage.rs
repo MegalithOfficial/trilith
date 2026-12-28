@@ -1,6 +1,3 @@
-//! What widgets keep. Each one on the desktop has a folder of its own, so two
-//! notes widgets have two sets of notes.
-
 use anyhow::{Result, ensure};
 use std::{
     fs,
@@ -11,7 +8,6 @@ use std::{
 const LARGEST: usize = 1 << 20;
 const MOST_NAMES: usize = 64;
 
-/// Whose folder it is.
 #[derive(Clone, Copy)]
 pub struct Owner<'a> {
     pub widget: &'a str,
@@ -25,7 +21,6 @@ pub struct Storage {
 
 fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     fs::create_dir_all(path.parent().expect("files live in a folder"))?;
-    // Write, then rename, so a crash never leaves half a file behind.
     let temporary = path.with_extension("tmp");
     fs::write(&temporary, bytes)?;
     Ok(fs::rename(&temporary, path)?)
@@ -37,8 +32,6 @@ impl Storage {
     }
 
     fn path(&self, owner: Owner, name: &str) -> Option<PathBuf> {
-        // The name comes from the widget and the instance from the settings:
-        // no dots and no slashes.
         let harmless = |name: &str| {
             !name.is_empty()
                 && name.len() <= 64
@@ -95,7 +88,6 @@ impl Storage {
     }
 
     pub(crate) fn remember(&self, key: &str, body: &[u8]) {
-        // Only a convenience: without it the widget waits for the network.
         let _ = write(&self.cache(key), body);
     }
 }

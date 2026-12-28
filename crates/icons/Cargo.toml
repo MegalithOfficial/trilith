@@ -5,6 +5,11 @@ version.workspace = true
 edition.workspace = true
 license = "GPL-3.0-only AND MIT"
 rust-version.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["icons", "phosphor", "octicons", "svg", "trilith"]
+categories = ["gui"]
+exclude = ["import.py"]
 
 [features]
 # What they look like. Widgets and designs only need their names.

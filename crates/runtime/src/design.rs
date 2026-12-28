@@ -1,5 +1,3 @@
-//! Runs designs and checks what they draw.
-
 use crate::{
     Design, Place,
     design_bindings::{
@@ -28,7 +26,8 @@ const LONGEST_TEXT: usize = 20_000;
 const MOST_STOPS: usize = 16;
 const DEEPEST: usize = 24;
 
-/// All a design has: an empty WASI, because languages expect one.
+/// Components built with std import WASI even if they never use it, so designs
+/// get an empty one.
 pub struct Bare {
     wasi: WasiCtx,
     table: ResourceTable,
@@ -44,7 +43,6 @@ impl WasiView for Bare {
     }
 }
 
-/// A running design.
 pub struct Designer {
     store: Store<Bare>,
     design: design_bindings::Design,
@@ -99,7 +97,7 @@ impl Designer {
             .expect("nothing panics while holding this") = Instant::now();
         let drawn = self.design.call_draw(&mut self.store, facts, place).await;
         let mut scene = drawn.map_err(|error| {
-            // A panic message says more than the trap it ends in.
+            // The trap only says "unreachable". The panic message is in stderr.
             let said = self.output.contents();
             match String::from_utf8_lossy(&said).trim() {
                 "" => error.root_cause().to_string(),
@@ -111,7 +109,6 @@ impl Designer {
     }
 }
 
-/// Puts what was typed where the design left room for it.
 pub fn fill_in(message: &[u8], text: Option<&str>) -> Vec<u8> {
     let Some(text) = text else {
         return message.to_vec();
@@ -184,7 +181,6 @@ fn paint(paint: &mut Paint) -> Result<()> {
     Ok(())
 }
 
-/// A design can send anything, so nothing in here is taken on trust.
 fn check(scene: &mut Scene) -> Result<()> {
     ensure!(
         scene.layers.len() <= MOST_LAYERS,
@@ -198,7 +194,7 @@ fn check(scene: &mut Scene) -> Result<()> {
     for layer in &mut scene.layers {
         let depth = match layer.parent {
             None => 0,
-            // Only earlier groups count, so there can't be a loop.
+            // A parent has to come before its children, which rules out loops.
             Some(parent) => {
                 let above = depths.get(parent as usize).copied().flatten();
                 above.ok_or_else(|| anyhow!("a layer is in a group that doesn't come before it"))?
@@ -264,7 +260,7 @@ fn check(scene: &mut Scene) -> Result<()> {
             part(drawn);
             dashes.truncate(16);
             dashes.iter_mut().for_each(positive);
-            // Dashes without any length would never get to the end.
+            // Dashes without any length would never reach the end of the line.
             if dashes.iter().sum::<f32>() < 0.5 {
                 dashes.clear();
             }
@@ -288,7 +284,6 @@ fn check(scene: &mut Scene) -> Result<()> {
             number(&mut motion.stiffness);
             number(&mut motion.damping);
             motion.stiffness = motion.stiffness.clamp(1., 5000.);
-            // Without any damping it would never come to rest.
             motion.damping = motion.damping.clamp(1., 500.);
             motion.delay = motion.delay.min(60_000);
         }

@@ -1,12 +1,3 @@
-//! Runs widgets in a sandbox.
-//!
-//! A widget is a WebAssembly component for the world in `wit/trilith.wit`. It
-//! has no files, no sockets, no environment and no programs. All it can do is
-//! ask this crate, which checks the widget's manifest first.
-//!
-//! Each widget is a task of its own with its own memory. One that hangs or
-//! crashes is stopped and started again without anyone else noticing.
-
 mod design;
 mod instance;
 pub mod manifest;
@@ -18,7 +9,7 @@ pub mod web;
 
 pub mod bindings {
     wasmtime::component::bindgen!({
-        path: "../../wit",
+        path: "wit",
         world: "widget",
         imports: { default: trappable },
         exports: { default: async | store },
@@ -26,10 +17,9 @@ pub mod bindings {
     });
 }
 
-/// Designs have a world of their own, with nothing to import.
 pub mod design_bindings {
     wasmtime::component::bindgen!({
-        path: "../../wit",
+        path: "wit",
         world: "design",
         exports: { default: async },
         additional_derives: [PartialEq],
@@ -64,24 +54,20 @@ use wasmtime::{
     component::{Component, HasSelf, Linker},
 };
 
-/// How often running code is checked for having taken too long.
 const EPOCH: Duration = Duration::from_millis(10);
 
-/// A widget that is ready to run, any number of times.
 #[derive(Clone)]
 pub struct Package {
     pub manifest: Arc<Manifest>,
     component: Component,
 }
 
-/// A design that is ready to draw widgets of its kind.
 #[derive(Clone)]
 pub struct Design {
     pub manifest: Arc<DesignManifest>,
     component: Component,
 }
 
-/// What widgets ask of the desktop, with the instance that asks.
 pub type Events = mpsc::UnboundedReceiver<(Arc<str>, Event)>;
 
 pub struct Runtime {
@@ -91,13 +77,10 @@ pub struct Runtime {
     sources: Arc<Sources>,
     events: mpsc::UnboundedSender<(Arc<str>, Event)>,
     tokio: tokio::runtime::Runtime,
-    /// What was loaded before, by its file and when that was written.
     loaded: Mutex<HashMap<PathBuf, (SystemTime, u64, Component)>>,
 }
 
 impl Runtime {
-    /// `state` is the folder for what widgets keep. The receiver gets what
-    /// widgets ask of the desktop, with the instance it was run as.
     pub fn new(state: &Path, secrets: web::Secrets) -> Result<(Self, Events)> {
         let mut config = Config::new();
         config
@@ -118,8 +101,8 @@ impl Runtime {
             })?;
 
         let mut linker = Linker::new(&engine);
-        // Languages expect WASI to exist. It is all there, and all empty: see
-        // the context in instance.rs.
+        /* Components built with std import WASI even if they never use it. The
+        context gives them nothing. */
         wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
         wasmtime_wasi::p3::add_to_linker(&mut linker)?;
         bindings::trilith::widget::host::add_to_linker::<_, HasSelf<_>>(&mut linker, |host| host)?;
@@ -149,7 +132,6 @@ impl Runtime {
         ))
     }
 
-    /// Compiles a widget. Slow the first time and cached after that.
     pub fn load(&self, wasm: &Path, manifest: Manifest) -> Result<Package> {
         Ok(Package {
             manifest: Arc::new(manifest),
@@ -168,7 +150,6 @@ impl Runtime {
         })
     }
 
-    /// `check` says whether it has everything it should, and wants nothing else.
     fn compile(
         &self,
         wasm: &Path,
@@ -190,7 +171,6 @@ impl Runtime {
         let component = Component::from_file(&self.engine, wasm)
             .map_err(anyhow::Error::from)
             .with_context(context)?;
-        // The reason would only name parts of the contract.
         check(&component).map_err(|_| {
             anyhow!("it was made for another version of Trilith and has to be built again")
         })?;
@@ -198,9 +178,8 @@ impl Runtime {
         Ok(component)
     }
 
-    /// Runs a widget until the returned [`Widget`] is dropped. Without a design
-    /// it shows its own view, for a style to draw. `instance` tells it from
-    /// others of its kind and has to stay the same: what it keeps goes by it.
+    /// Without a design it shows its own view, for a style to draw. `instance`
+    /// also names its storage, so it has to stay the same.
     pub fn run(
         &self,
         instance: &str,
@@ -220,7 +199,6 @@ impl Runtime {
         )
     }
 
-    /// A widget that only says why there is nothing to run.
     pub fn broken(&self, reason: String) -> Widget {
         let _guard = self.tokio.enter();
         Widget::broken(reason)

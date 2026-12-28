@@ -1,5 +1,3 @@
-//! Starts a widget, stops it when it hangs and starts it again when it crashes.
-
 use super::{Event, Host, LONGEST_TURN, Look, Order, Plan, State, serve::serve};
 use crate::{
     bindings::{Setting, WidgetPre, trilith::widget::host::Level},
@@ -20,7 +18,6 @@ use tokio::sync::{Notify, mpsc};
 use wasmtime::{Store, UpdateDeadline, component::ResourceTable};
 use wasmtime_wasi::{WasiCtxBuilder, p2::pipe::MemoryOutputPipe};
 
-/// Runs the widget, and starts it again when it crashes.
 pub async fn supervise(
     plan: Plan,
     mut inbox: mpsc::UnboundedReceiver<Order>,
@@ -40,7 +37,8 @@ pub async fn supervise(
                 continue;
             }
             Err(error) => {
-                // A panic message says more than the trap it ends in.
+                /* The trap only says "unreachable". The panic message is in
+                stderr. */
                 let said = output.contents();
                 let said = String::from_utf8_lossy(&said);
                 let reason = match said.trim() {
@@ -62,7 +60,6 @@ pub async fn supervise(
                 plan.states.send_replace(State::Stopped(reason));
             }
         }
-        // Stopped: only new settings are worth another try.
         loop {
             match inbox.recv().await {
                 None => return,
@@ -85,8 +82,9 @@ pub enum End {
     Restart(BTreeMap<String, Setting>),
 }
 
-/// Notes when each turn of the widget starts, so that the epoch callback can
-/// tell a widget that computes for too long from one that was waiting.
+/// The epoch callback can't tell a widget that computes from one that waits.
+/// This notes when each poll starts, so only computing counts towards the
+/// limit.
 struct Turns<F> {
     future: Pin<Box<F>>,
     began: Instant,
@@ -114,7 +112,6 @@ async fn run(
     let mut store = Store::new(
         &plan.engine,
         Host {
-            // No files, no arguments, no environment and no addresses.
             wasi: WasiCtxBuilder::new().stderr(output).build(),
             table: ResourceTable::new(),
             limits: Limits::new(plan.memory.clone()),

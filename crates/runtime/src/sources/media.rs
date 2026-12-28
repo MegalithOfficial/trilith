@@ -1,5 +1,3 @@
-//! What is playing, over MPRIS.
-
 use crate::{
     bindings::trilith::widget::{data::Track, host::Control},
     sources::Pictures,
@@ -32,7 +30,6 @@ fn properties(connection: &Connection, name: &str) -> Result<HashMap<String, Own
     Ok(proxy.call("GetAll", &PLAYER)?)
 }
 
-/// The player to show: one that is playing, or else any that has a track.
 fn current(connection: &Connection) -> Result<Option<(String, HashMap<String, OwnedValue>)>> {
     let names: Vec<String> = Proxy::new(
         connection,
@@ -43,7 +40,7 @@ fn current(connection: &Connection) -> Result<Option<(String, HashMap<String, Ow
     .call("ListNames", &())?;
     let mut paused = None;
     for name in names {
-        // Plasma repeats the browser's players under a name of its own.
+        // playerctld repeats a player that is already in the list.
         if !name.starts_with(PREFIX) || name.ends_with("playerctld") {
             continue;
         }

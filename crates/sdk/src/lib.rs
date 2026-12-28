@@ -37,7 +37,7 @@ mod view;
 pub mod bindings {
     #![allow(clippy::too_many_arguments)]
     wit_bindgen::generate!({
-        path: "../../wit",
+        path: "wit",
         world: "widget",
         pub_export_macro: true,
         export_macro_name: "export_widget",

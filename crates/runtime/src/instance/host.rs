@@ -1,5 +1,3 @@
-//! What a widget can ask for, and when it is refused.
-
 use super::Event;
 use crate::{
     bindings::{
@@ -24,10 +22,8 @@ use tokio::sync::{Notify, mpsc};
 use wasmtime::component::{Accessor, HasSelf, ResourceTable};
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 
-/// How long after a click a widget may open links and the like.
 const CLICK: Duration = Duration::from_secs(10);
 
-/// What the functions in `interface host` work with.
 pub struct Host {
     pub(super) wasi: WasiCtx,
     pub(super) table: ResourceTable,
@@ -57,8 +53,6 @@ impl Host {
         let _ = self.events.send((self.instance.clone(), event));
     }
 
-    /// Links, the clipboard and media only follow a click, so a widget can't
-    /// pull anything on its own.
     fn after_click(&self) -> Result<()> {
         ensure!(
             self.clicked.is_some_and(|time| time.elapsed() < CLICK),
@@ -138,7 +132,7 @@ impl host::Host for Host {
             let feeds: Vec<_> = self.feeds.iter().flatten().cloned().collect();
             tokio::task::spawn_blocking(move || {
                 if media::control(control).is_ok() {
-                    // Players need a moment before they report the change.
+                    // MPRIS players take a moment to report the change.
                     std::thread::sleep(Duration::from_millis(120));
                     feeds.iter().for_each(|feed| feed.refresh());
                 }

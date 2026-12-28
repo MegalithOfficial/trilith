@@ -1,5 +1,3 @@
-//! Data the runtime delivers to a widget.
-
 use crate::bindings::{
     self, Value,
     trilith::widget::data::{Method, Request, Response},

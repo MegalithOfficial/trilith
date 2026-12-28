@@ -17,18 +17,16 @@ fn draw(Time { now, hours24 }: Time, place: &Place) -> Scene {
         (hour, true) => hour,
         (hour, false) => (hour + 11) % 12 + 1,
     };
-    // Day and night swap the inks.
     let (paper, ink, over) = if (7..19).contains(&now.hour) {
         ("#f4c22b", "#d9361e", "#1a1716")
     } else {
         ("#1d2ad6", "#ff6a3c", "#f3efe4")
     };
     let (w, h) = (place.width, place.height);
-    // As tall as the space, and then some: the edges cut them off.
     let size = h * 1.34;
     let digits = |content: String, name| {
         text(&content)
-            // Another number is another layer, so it slides in.
+            // A new name is a new layer, so the number slides in.
             .name(format!("{name}{content}"))
             .font("Trilith Display")
             .weight(700.)

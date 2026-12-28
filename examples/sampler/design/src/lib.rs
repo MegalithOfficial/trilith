@@ -50,7 +50,6 @@ fn draw(sample: Sample, place: &Place) -> Scene {
     Scene::new()
         .blur(36.)
         .add(rect(place.width, place.height).radius(36.).fill("#17141fd9"))
-        // Colour.
         .add(circle(46.).fill(radial("#ffe08a", "#e8542f").stop(0.6, "#ff9a4d")).at(80., 80.))
         .add(circle(46.).fill(conic("#5ad1c8", "#5ad1c8").stop(0.5, "#6a4bd8")).at(190., 80.))
         .add(
@@ -63,7 +62,6 @@ fn draw(sample: Sample, place: &Place) -> Scene {
         .add(note("radial", 62., 150.))
         .add(note("conic", 174., 150.))
         .add(note("three colours", 260., 150.))
-        // Lines.
         .add(ring(40., 10., 1., Color::from(INK).alpha(0.15)).at(410., 80.))
         .add(ring(40., 10., level, "#9be15d").name("level").at(410., 80.))
         .add(polygon(6, 44.).stroke("#ffb35c", 4.).cap(Cap::Round).dashes(&[2., 9.]).at(520., 80.))
@@ -76,7 +74,6 @@ fn draw(sample: Sample, place: &Place) -> Scene {
         .add(note("ring", 397., 150.))
         .add(note("dashes", 498., 150.))
         .add(note("a smooth line", 625., 150.))
-        // Text.
         .add(
             text("Turned")
                 .font(FACE)
@@ -94,7 +91,6 @@ fn draw(sample: Sample, place: &Place) -> Scene {
                 .wrap(190., 3)
                 .at(470., 200.),
         )
-        // Pictures and motion.
         .add(
             image("leaf.svg", 64., 64.)
                 .centered()
@@ -127,7 +123,6 @@ fn draw(sample: Sample, place: &Place) -> Scene {
                 .at(604., 278.)
                 .repeat(9., |to| to.turn(1.)),
         )
-        // Things to use.
         .add(button)
         .add(rect(230., 48.).radius(24.).fill(Color::from(INK).alpha(0.12)).at(210., 296.))
         .add(

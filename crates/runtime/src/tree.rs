@@ -1,5 +1,3 @@
-//! A view that has been checked and made easy to walk.
-
 use crate::bindings::trilith::widget::view::{self, Align, Message, Part, Tile};
 use anyhow::{Context, Result, ensure};
 
@@ -14,7 +12,6 @@ pub struct Tree {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
-    /// For groups, look at `children` rather than the numbers in here.
     pub part: Part,
     pub children: Vec<Node>,
     pub grow: bool,
@@ -29,14 +26,12 @@ impl Node {
         }
     }
 
-    /// This node and everything in it.
     pub fn walk(&self) -> Box<dyn Iterator<Item = &Node> + '_> {
         Box::new(std::iter::once(self).chain(self.children.iter().flat_map(Node::walk)))
     }
 }
 
 impl Tree {
-    /// A widget can send anything, so nothing in here is taken on trust.
     pub(crate) fn new(view: view::View) -> Result<Self> {
         ensure!(view.nodes.len() <= MOST_NODES, "a view has too many parts");
         let mut nodes: Vec<_> = view.nodes.into_iter().map(Some).collect();
@@ -68,7 +63,7 @@ fn number(value: f32) -> f32 {
 
 fn take(nodes: &mut [Option<view::Node>], index: usize, depth: usize) -> Result<Node> {
     ensure!(depth < DEEPEST, "a view is nested too deeply");
-    // Taken out, so that no node can have two parents or contain itself.
+    // Taken out of the list, so no node can have two parents or contain itself.
     let mut node = nodes
         .get_mut(index)
         .and_then(Option::take)

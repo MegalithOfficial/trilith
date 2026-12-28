@@ -20,7 +20,7 @@ const INK: &str = "#15171a";
 const RED: &str = "#e23b26";
 
 fn draw(Time { now, seconds }: Time, place: &Place) -> Scene {
-    // Leaves room for the shadow, as nothing shows outside the widget.
+    // The shadow would be cut off at the edge of the widget.
     let radius = place.width.min(place.height) / 2. - 10.;
     let (x, y) = (place.width / 2., place.height / 2. - 2.);
     let on_ring = |turn: f32, distance: f32| {
@@ -30,7 +30,6 @@ fn draw(Time { now, seconds }: Time, place: &Place) -> Scene {
     let minute = f32::from(now.minute) / 60.;
     let hour = (f32::from(now.hour % 12) + minute) / 12.;
 
-    // A bar standing on the centre, with a short tail.
     let hand = |name, width: f32, length: f32| {
         rect(width, length * radius)
             .offset(-width / 2., -length * radius * 0.84)
@@ -55,7 +54,6 @@ fn draw(Time { now, seconds }: Time, place: &Place) -> Scene {
             .at(at_x, at_y)
             .turn(turn)
     });
-    // Large faces have room for numbers.
     let numbers = (1..=12).filter(|_| place.rows >= 4).map(|number| {
         let (at_x, at_y) = on_ring(number as f32 / 12., 0.68);
         text(number)
@@ -92,7 +90,6 @@ fn draw(Time { now, seconds }: Time, place: &Place) -> Scene {
             hand("second", radius * 0.022, 1.02)
                 .fill(RED)
                 .turn(f32::from(now.second) / 60.)
-                // Swings past a little, like a quartz movement.
                 .spring(900., 24.)
         })
         .add(

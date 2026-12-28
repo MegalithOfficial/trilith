@@ -16,15 +16,16 @@ version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
 rust-version = "1.95"
+repository = "https://github.com/MegalithOfficial/trilith"
 
 [workspace.dependencies]
-trilith = { path = "crates/sdk" }
-trilith-icons = { path = "crates/icons" }
-trilith-design = { path = "crates/design" }
+trilith = { version = "0.1.0", path = "crates/sdk" }
+trilith-icons = { version = "0.1.0", path = "crates/icons" }
+trilith-design = { version = "0.1.0", path = "crates/design" }
 trilith-runtime = { path = "crates/runtime" }
 
 anyhow = "1.0.104"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.154"
 toml = "0.9"
 wit-bindgen = "0.64.1"

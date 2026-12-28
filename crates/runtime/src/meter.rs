@@ -1,5 +1,3 @@
-//! Limits how much memory a sandbox can have and says how much it has.
-
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -8,10 +6,8 @@ use wasmtime::{ResourceLimiter, Result, StoreLimits, StoreLimitsBuilder};
 
 pub const MOST_MEMORY: usize = 64 << 20;
 
-/// What a widget and its design use together, in bytes.
 pub type Meter = Arc<AtomicUsize>;
 
-/// The limits of one sandbox.
 pub struct Limits {
     limits: StoreLimits,
     used: usize,

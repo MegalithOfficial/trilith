@@ -64,7 +64,6 @@ fn rogue(bench: &Bench, permissions: &str) -> Widget {
         .run("one", &package, None, place(2), &BTreeMap::new())
 }
 
-/// Waits for a state that passes `test`.
 fn wait(state: &mut watch::Receiver<State>, test: impl Fn(&State) -> bool) -> State {
     let started = Instant::now();
     loop {
@@ -94,7 +93,6 @@ fn said(state: &State) -> String {
     }
 }
 
-/// Types `attempt` into the rogue's field and returns what it reports.
 fn attempt(widget: &Widget, attempt: &str) -> String {
     let mut state = widget.state();
     let State::Showing(tree) = wait(&mut state, |state| matches!(state, State::Showing(_))) else {
@@ -157,7 +155,7 @@ fn the_web_is_limited_to_the_manifest() {
         said.contains("doesn't list example.org under hosts"),
         "{said}"
     );
-    // The manifest allows both, but the secret has hosts of its own.
+    // The manifest allows this host, but the secret doesn't.
     let said = attempt(&widget, "secret https://example.com/");
     assert!(said.contains("secret is not for example.com"), "{said}");
 }
@@ -214,7 +212,6 @@ fn quick_clicks_all_count() {
     let State::Showing(tree) = wait(&mut state, |state| said(state) == "ready") else {
         unreachable!()
     };
-    // All on the first view, before any redraw arrives.
     let press = tree.root.walk().find_map(|node| node.press).unwrap();
     for _ in 0..6 {
         widget.act(press, None);
@@ -279,13 +276,11 @@ fn a_design_draws_the_data_and_reaches_nothing_else() {
     for layer in &scene.layers[..2] {
         assert!(matches!(&layer.content, Content::Text(text) if text.content == "refused"));
     }
-    // Numbers that would upset the graphics card don't get through.
     let Content::Block(block) = &scene.layers[2].content else {
         panic!("{scene:?}")
     };
     assert!(block.width.is_finite() && block.height.is_finite());
 
-    // Its message reaches the widget, which carried on all along.
     widget.tell(scene.layers[2].press.as_ref().unwrap(), None);
     widget.design(None);
     wait(&mut state, |state| {
@@ -341,7 +336,6 @@ fn a_design_does_not_hide_that_there_is_no_data() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../widgets/disk/widget.toml"),
     )
     .unwrap();
-    // Not allowed to look at disks, so its data never arrives.
     let manifest = Manifest::parse(&text.replace("[\"disk\"]", "[]")).unwrap();
     let package = bench.runtime.load(&wasm("disk"), manifest).unwrap();
     let design =
@@ -362,70 +356,5 @@ fn a_design_does_not_hide_that_there_is_no_data() {
             .iter()
             .any(|text| text.contains("doesn't list disk")),
         "{tree:?}"
-    );
-}
-
-/// Prints how much a widget costs: `cargo test --release -- --ignored --nocapture`.
-#[test]
-#[ignore = "a measurement, not a check"]
-fn cost() {
-    let memory = || {
-        let statm = std::fs::read_to_string("/proc/self/statm").unwrap();
-        statm.split(' ').nth(1).unwrap().parse::<u64>().unwrap() * 4
-    };
-    let bench = bench();
-    let started = Instant::now();
-    let widget = rogue(&bench, "");
-    println!("load              {:?}", started.elapsed());
-    let started = Instant::now();
-    let mut state = widget.state();
-    wait(&mut state, |state| said(state) == "ready");
-    println!("start and show    {:?}", started.elapsed());
-
-    let before = memory();
-    let more: Vec<_> = (0..50).map(|_| rogue(&bench, "")).collect();
-    for widget in &more {
-        wait(&mut widget.state(), |state| said(state) == "ready");
-    }
-    println!("memory            {} KB each", (memory() - before) / 50);
-
-    let State::Showing(tree) = state.borrow().clone() else {
-        unreachable!()
-    };
-    let mut press = tree.root.walk().find_map(|node| node.press).unwrap();
-    let started = Instant::now();
-    for click in 1..=500 {
-        widget.act(press, None);
-        loop {
-            assert!(
-                started.elapsed() < Duration::from_secs(20),
-                "click {click} got lost"
-            );
-            if let State::Showing(tree) = &*state.borrow_and_update()
-                && texts(tree)[1] == click.to_string()
-            {
-                press = tree.root.walk().find_map(|node| node.press).unwrap();
-                break;
-            }
-            std::hint::spin_loop();
-        }
-    }
-    println!("click to new view {:?}", started.elapsed() / 500);
-
-    let started = Instant::now();
-    widget.design(Some(rogue_design(&bench)));
-    wait(&mut state, |state| drawn(state).is_some());
-    println!("load a design     {:?}", started.elapsed());
-
-    let busy = || {
-        let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
-        let fields: Vec<_> = stat.rsplit(") ").next().unwrap().split(' ').collect();
-        fields[11].parse::<u64>().unwrap() + fields[12].parse::<u64>().unwrap()
-    };
-    let before = busy();
-    std::thread::sleep(Duration::from_secs(10));
-    println!(
-        "51 idle widgets   {:.1}% of a core",
-        (busy() - before) as f32 / 10.
     );
 }

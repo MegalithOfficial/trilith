@@ -1,5 +1,3 @@
-//! Passes data and clicks to a widget and shows what it answers.
-
 use super::{Event, Host, Look, Order, Plan, State, supervise::End};
 use crate::{
     Design,
@@ -14,11 +12,9 @@ use std::{pin::Pin, sync::Arc, time::Instant};
 use tokio::sync::{Notify, mpsc, watch};
 use wasmtime::component::Accessor;
 
-/// Clicks a widget may be working on at the same time.
 const MOST_TASKS: usize = 16;
 
 impl Designer {
-    /// None without a design, or with one that doesn't fit or start.
     async fn start(plan: &Plan, design: Option<&Design>) -> Option<Self> {
         let design = design?;
         if let Err(problem) = design.manifest.check(&plan.package.manifest) {
@@ -85,8 +81,6 @@ pub async fn serve(
     let mut draw = true;
     loop {
         if std::mem::take(&mut draw) {
-            // Without a design that works, or before there is anything for it
-            // to draw, the widget shows itself: that includes what went wrong.
             let mut covered = false;
             if let Some(ready) = &mut designer
                 && let Some(facts) = widget.call_facts(accessor).await?
@@ -155,7 +149,6 @@ pub async fn serve(
                 draw = true;
             }
             Some(done) = tasks.next(), if !tasks.is_empty() => {
-                // It asked for a redraw itself if anything changed.
                 done?;
             }
             _ = redraw.notified() => draw = true,
@@ -175,7 +168,6 @@ pub async fn serve(
 
 type News = Pin<Box<dyn futures::Stream<Item = (u32, Result<bindings::Value, String>)> + Send>>;
 
-/// Every value of a source, starting with the one it already has.
 fn values(index: u32, mut latest: watch::Receiver<Latest>) -> News {
     latest.mark_changed();
     Box::pin(futures::stream::unfold(
