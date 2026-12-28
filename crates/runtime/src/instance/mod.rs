@@ -10,17 +10,21 @@ use crate::{
     Design, Package, Place, Runtime,
     bindings::{Setting, trilith::widget::host::Level},
     design::{self, Bare},
+    meter::Meter,
     scene,
     sources::Sources,
     tree::Tree,
     web,
 };
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, atomic::Ordering},
+    time::{Duration, Instant},
+};
 use supervise::supervise;
 use tokio::sync::{mpsc, watch};
 use wasmtime::{Engine, component::Linker};
 
-pub const MOST_MEMORY: usize = 64 << 20;
 /// How long a widget may compute without waiting for anything.
 pub const LONGEST_TURN: Duration = Duration::from_millis(500);
 
@@ -64,12 +68,23 @@ pub struct Widget {
     orders: mpsc::UnboundedSender<Order>,
     state: watch::Receiver<State>,
     task: tokio::task::AbortHandle,
+    memory: Meter,
+    since: Instant,
 }
 
 impl Widget {
     /// The latest view, and a way to wait for the next one.
     pub fn state(&self) -> watch::Receiver<State> {
         self.state.clone()
+    }
+
+    pub fn memory(&self) -> usize {
+        self.memory.load(Ordering::Relaxed)
+    }
+
+    /// How long it has been there, even if it started again in between.
+    pub fn age(&self) -> Duration {
+        self.since.elapsed()
     }
 
     pub fn place(&self, place: Place) {
@@ -106,6 +121,8 @@ impl Widget {
             orders: mpsc::unbounded_channel().0,
             state: watch::channel(State::Stopped(reason)).1,
             task: tokio::spawn(async {}).abort_handle(),
+            memory: Meter::default(),
+            since: Instant::now(),
         }
     }
 }
@@ -132,6 +149,7 @@ struct Plan {
     package: Package,
     instance: Arc<str>,
     states: watch::Sender<State>,
+    memory: Meter,
 }
 
 impl Plan {
@@ -152,6 +170,7 @@ pub fn start(
 ) -> Widget {
     let (orders, inbox) = mpsc::unbounded_channel();
     let (states, state) = watch::channel(State::default());
+    let memory = Meter::default();
     let plan = Plan {
         engine: runtime.engine.clone(),
         linker: runtime.linker.clone(),
@@ -162,6 +181,7 @@ pub fn start(
         package,
         instance,
         states,
+        memory: memory.clone(),
     };
     let task = tokio::spawn(supervise(
         plan,
@@ -174,5 +194,7 @@ pub fn start(
         orders,
         state,
         task,
+        memory,
+        since: Instant::now(),
     }
 }

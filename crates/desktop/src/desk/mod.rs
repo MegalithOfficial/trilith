@@ -2,18 +2,24 @@
 //! widgets ask for.
 
 pub mod layout;
+pub mod looks;
 pub mod menu;
 pub mod remote;
 pub mod wallpaper;
 
 use crate::{
+    app,
     arrange::{self, Arranging},
     config::{self, Config, Slot},
     desk::layout::{Area, Spot, margin},
     desk::wallpaper::{Palette, Wallpaper},
-    tile::Tile,
+    packages::{
+        self,
+        bundle::{self, Kind},
+    },
     tile::scene::Files,
     tile::style::{Style, Surroundings},
+    tile::{Tile, icons::Icons},
     ui::input,
 };
 use anyhow::{Context as _, Result};
@@ -25,6 +31,7 @@ use gpui::{
 use notify::Watcher;
 use std::{
     collections::{BTreeMap, HashMap},
+    path::PathBuf,
     sync::Arc,
     time::Duration,
 };
@@ -40,6 +47,7 @@ pub struct Desk {
     pub palette: Palette,
     /// The menu that is open, of which there is only ever one.
     pub menu: Option<AnyWindowHandle>,
+    pub app: Option<WindowHandle<app::Shell>>,
     /// Only then do widgets move. They have no windows of their own meanwhile.
     pub arranging: Option<Arranging>,
     /// The window for arranging is still on its way out.
@@ -78,6 +86,7 @@ impl Desk {
             palette: picture.as_ref().map(Wallpaper::palette).unwrap_or_default(),
             picture,
             menu: None,
+            app: None,
             arranging: None,
             leaving: false,
         }
@@ -109,6 +118,11 @@ impl Desk {
             .collect()
     }
 
+    pub fn is_mostly_dark(&self) -> bool {
+        let picture = self.picture.as_ref();
+        picture.is_none_or(|picture| picture.is_dark(0.3, 0.2, 0.7, 0.8))
+    }
+
     fn is_dark(&self, spot: Spot, size: Size, screen: (f32, f32)) -> bool {
         let area = Area::new(spot, size, screen);
         self.picture.as_ref().is_none_or(|picture| {
@@ -120,6 +134,15 @@ impl Desk {
             )
         })
     }
+}
+
+pub fn whereabouts(slot: &Slot, cx: &App) -> String {
+    let screen = screen(cx);
+    let area = cx.global::<Desk>().area(slot, screen);
+    let third = |from: f32, to: f32, all: f32| (((from + to) / 2. / all * 3.) as usize).min(2);
+    let down = ["Top", "Middle", "Bottom"][third(area.top, area.bottom, screen.1)];
+    let across = ["left", "centre", "right"][third(area.left, area.right, screen.0)];
+    format!("{down} {across}")
 }
 
 fn screen(cx: &App) -> (f32, f32) {
@@ -154,14 +177,18 @@ pub fn wallpaper(cx: &App) -> Option<Wallpaper> {
     Wallpaper::read(&path, aspect).ok()
 }
 
+pub fn widget_folder(id: &str) -> PathBuf {
+    bundle::find(Kind::Widget, id, None)
+}
+
 pub fn load_widget(runtime: &Runtime, id: &str) -> Result<Package> {
-    let folder = config::data().join("widgets").join(id);
+    let folder = widget_folder(id);
     let manifest = Manifest::read(&folder.join("widget.toml"))?;
     runtime.load(&folder.join("widget.wasm"), manifest)
 }
 
 fn load_design(runtime: &Runtime, widget: &str, id: &str, cx: &App) -> Result<(Design, Files)> {
-    let folder = config::data().join("designs").join(widget).join(id);
+    let folder = bundle::find(Kind::Design, id, Some(widget));
     let manifest = DesignManifest::read(&folder.join("design.toml"))?;
     let design = runtime.load_design(&folder.join("design.wasm"), manifest)?;
     Ok((design, Files::load(&folder, cx)?))
@@ -196,7 +223,7 @@ pub fn wanted_design(slot: &Slot, cx: &App) -> (Option<Design>, Files) {
     }
 }
 
-fn settings(slot: &Slot) -> BTreeMap<String, Setting> {
+pub fn settings(slot: &Slot) -> BTreeMap<String, Setting> {
     let settings = slot.settings.iter();
     settings
         .map(|(name, value)| (name.clone(), value.into()))
@@ -253,9 +280,11 @@ fn add(index: usize, slot: &Slot, cx: &mut App) -> Result<()> {
         }
     };
     let instance = slot.instance.clone();
+    let folder = widget_folder(&slot.id);
     let tile = cx.new(|cx| {
         let mut tile = Tile::new(widget, size, style, around, files, cx);
         tile.instance = Some(instance.clone());
+        tile.icons = Icons::of(&folder);
         tile
     });
     let opened = Open {
@@ -481,6 +510,78 @@ pub fn room(instance: &str, sizes: &[Size], cx: &App) -> Option<Size> {
     sizes.iter().find(fits).copied()
 }
 
+/// Adds a widget to the desktop that is being arranged: where it says, or in
+/// the first place with room.
+pub fn add_near(mut slot: Slot, cx: &mut App) {
+    let (desk, screen) = (cx.global::<Desk>(), screen(cx));
+    let size = size_of(&slot, packages::widget(&slot.id).as_ref());
+    let others = desk.others("", screen);
+    let fits = |spot: &Spot| Area::new(*spot, size, screen).fits(&others, screen);
+    let cells = |length: f32| 0..(length / config::PITCH) as i32;
+    // Down the left edge first, then the next column.
+    let mut free = cells(screen.0).flat_map(|x| cells(screen.1).map(move |y| (x, y)));
+    let here = (slot.x, slot.y);
+    let Some(spot) = Some(here).filter(fits).or_else(|| free.find(fits)) else {
+        return;
+    };
+    (slot.x, slot.y) = spot;
+    if slot.instance.is_empty() || desk.slot(&slot.instance).is_some() {
+        slot.instance = arrange::new_name(&slot.id, desk);
+    }
+    let before = desk.config.clone();
+    let mut config = before.clone();
+    config.widgets.push(slot);
+    apply(config, cx);
+    if let Some(now) = &mut cx.global_mut::<Desk>().arranging {
+        now.history.push(before);
+    }
+}
+
+/// Starts everything on the desktop again that uses what was just installed.
+pub fn reload(kind: Kind, id: &str, widget: Option<&str>, cx: &mut App) {
+    if cx.global::<Desk>().arranging.is_some() {
+        return;
+    }
+    let config = cx.global::<Desk>().config.clone();
+    for (index, slot) in config.widgets.iter().enumerate() {
+        let uses = match kind {
+            Kind::Widget => slot.id == id,
+            Kind::Design => Some(&*slot.id) == widget && slot.design.as_deref() == Some(id),
+            Kind::Style => slot.style.as_ref().unwrap_or(&config.style) == id,
+        };
+        if uses {
+            again(index, slot, cx);
+        }
+    }
+}
+
+fn again(index: usize, slot: &Slot, cx: &mut App) {
+    if let Some(open) = cx.global_mut::<Desk>().open.remove(&slot.instance) {
+        close(open.window, cx);
+    }
+    if let Err(error) = add(index, slot, cx) {
+        eprintln!("trilith: couldn't add {}: {error:#}", slot.instance);
+    }
+}
+
+/// Tries a widget again that has stopped.
+pub fn restart(instance: &str, cx: &mut App) {
+    let desk = cx.global::<Desk>();
+    let Some(slot) = desk.slot(instance).cloned() else {
+        return;
+    };
+    match desk.open.get(instance) {
+        Some(open) if open.manifest.is_some() => {
+            open.tile.read(cx).widget.configure(settings(&slot));
+        }
+        _ => {
+            let widgets = desk.config.widgets.iter();
+            let index = widgets.take_while(|other| **other != slot).count();
+            again(index, &slot, cx);
+        }
+    }
+}
+
 pub fn close_menu(cx: &mut App) {
     if let Some(menu) = cx.global_mut::<Desk>().menu.take() {
         let _ = menu.update(cx, |_, window, _| window.remove_window());
@@ -525,6 +626,14 @@ fn follow_settings(cx: &mut App) -> Result<()> {
 
 /// Does what widgets ask of the desktop.
 fn answer(instance: Arc<str>, event: Event, cx: &mut App) {
+    if instance.starts_with(app::BENCH) && cx.global::<Desk>().slot(&instance).is_none() {
+        app::answer_bench(&instance, event, cx);
+        return;
+    }
+    // Pictures of widgets only get to say what is wrong.
+    if cx.global::<Desk>().slot(&instance).is_none() && !matches!(event, Event::Log(..)) {
+        return;
+    }
     match event {
         Event::Log(level, text) => eprintln!("{instance}: {level:?}: {text}"),
         Event::Open(url) => cx.open_url(&url),
@@ -586,11 +695,15 @@ pub fn start(cx: &mut App) -> Result<()> {
         while let Ok(command) = commands.recv().await {
             cx.update(|cx| match command.as_str() {
                 "arrange" => arrange::open(cx),
+                "open" => app::open(None, cx),
                 other => eprintln!("trilith: what is {other:?}?"),
             });
         }
     })
     .detach();
+    if widgets.is_empty() {
+        app::open(None, cx);
+    }
     if let Err(error) = follow_settings(cx) {
         eprintln!("trilith: changes to the settings need a restart: {error:#}");
     }

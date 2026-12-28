@@ -127,9 +127,13 @@ impl Draw<'_> {
         let ink = self.ink();
         let mark = match item.mark {
             Mark::None => None,
-            Mark::Good => Some(icon(Icon::Check, 16. * self.scale, ink).into_any_element()),
-            Mark::Bad => Some(icon(Icon::Close, 16. * self.scale, ink).into_any_element()),
-            Mark::Busy => Some(icon(Icon::Dot, 16. * self.scale, ink).into_any_element()),
+            Mark::Good => {
+                Some(icon("check", Weight::Bold, 16. * self.scale, ink).into_any_element())
+            }
+            Mark::Bad => Some(icon("x", Weight::Bold, 16. * self.scale, ink).into_any_element()),
+            Mark::Busy => {
+                Some(icon("dot-outline", Weight::Fill, 16. * self.scale, ink).into_any_element())
+            }
             Mark::Checkbox(on) => Some(self.checkbox(on)),
         };
         // Facts only where they don't squeeze the text.
@@ -182,7 +186,7 @@ impl Draw<'_> {
             };
             square
                 .bg(self.ink())
-                .child(icon(Icon::Check, 14. * self.scale, color))
+                .child(icon("check", Weight::Bold, 14. * self.scale, color))
         } else {
             square.border_2().border_color(self.ink().alpha(0.6))
         }

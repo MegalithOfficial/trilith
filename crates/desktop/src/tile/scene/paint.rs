@@ -54,7 +54,7 @@ pub(super) fn paint(
                         .corner_radii(corners(block, place.scale.abs()));
                     window.paint_quad(quad);
                 } else {
-                    shape(&outline(block), place, fill, window);
+                    shape(&outline(block), place, fill, FillRule::EvenOdd, window);
                 }
             }
             if let Some(stroke) = &layer.outline {
@@ -63,10 +63,23 @@ pub(super) fn paint(
         }
         Content::Path(steps) => {
             if let Some(fill) = &layer.fill {
-                shape(steps, place, fill, window);
+                shape(steps, place, fill, FillRule::EvenOdd, window);
             }
             if let Some(stroke) = &layer.outline {
                 line(steps, place, stroke, window);
+            }
+        }
+        Content::Icon(shown) => {
+            let (front, back) = &*icon(shown);
+            if let Some(fill) = &layer.fill {
+                if !back.is_empty() {
+                    let fill = faint(fill, trilith_icons::BACK);
+                    shape(back, place, &fill, FillRule::NonZero, window);
+                }
+                shape(front, place, fill, FillRule::NonZero, window);
+            }
+            if let Some(stroke) = &layer.outline {
+                line(front, place, stroke, window);
             }
         }
         Content::Image(shown) => {
@@ -90,10 +103,30 @@ pub(super) fn paint(
                 let _ = window.paint_image(bounds, picture, corners, image.clone(), 0, false);
             } else if let Some(fill) = &layer.fill {
                 // Until there is a picture, or in place of one.
-                shape(&outline(&shown.block), place, fill, window);
+                shape(
+                    &outline(&shown.block),
+                    place,
+                    fill,
+                    FillRule::EvenOdd,
+                    window,
+                );
             }
         }
         Content::Text(text) => write(text, layer, place, files, window, cx),
+    }
+}
+
+fn faint(paint: &Paint, part: f32) -> Paint {
+    let faint = |color: u32| color & 0xffff_ff00 | ((color & 0xff) as f32 * part).round() as u32;
+    match paint {
+        Paint::Solid(color) => Paint::Solid(faint(*color)),
+        Paint::Gradient(gradient) => {
+            let mut gradient = gradient.clone();
+            for stop in &mut gradient.stops {
+                stop.color = faint(stop.color);
+            }
+            Paint::Gradient(gradient)
+        }
     }
 }
 

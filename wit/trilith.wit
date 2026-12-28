@@ -26,9 +26,12 @@ interface view {
 
   enum align { start, center, end }
 
-  enum icon {
-    add, check, close, dot, link, next, pause, pin, play, previous, refresh, search, settings,
-  }
+  /// The name of a built-in icon, such as `cloud-rain`, or a file the widget
+  /// brings along, such as `icons/leaf.svg`. The style decides how thick the
+  /// lines of a built-in one are. A question mark stands in for unknown ones.
+  type icon = string;
+  /// The role says how large it is: it goes with a text of that role.
+  record symbol { icon: icon, role: role, tone: tone }
 
   enum sky { clear, partly, cloudy, fog, rain, snow, storm }
 
@@ -115,7 +118,7 @@ interface view {
     grid(grid),
     spacer,
     text(text),
-    icon(tuple<icon, tone>),
+    icon(symbol),
     image(image),
     button(button),
     field(field),
@@ -242,6 +245,12 @@ interface scene {
   enum fit { cover, contain, stretch }
   record image { source: image-source, block: block, fit: fit }
 
+  enum weight { thin, light, regular, bold, fill, duotone }
+
+  /// A built-in icon, with its centre at the origin. It takes a fill and an
+  /// outline like a path.
+  record icon { name: string, size: f32, weight: weight }
+
   record field {
     block: block,
     placeholder: string,
@@ -259,6 +268,7 @@ interface scene {
     path(list<step>),
     text(text),
     image(image),
+    icon(icon),
     field(field),
   }
 

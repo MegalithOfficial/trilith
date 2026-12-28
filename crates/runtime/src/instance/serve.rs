@@ -25,7 +25,14 @@ impl Designer {
             plan.log(Level::Error, problem.to_string());
             return None;
         }
-        match Self::new(&plan.engine, &plan.design_linker, design).await {
+        match Self::new(
+            &plan.engine,
+            &plan.design_linker,
+            design,
+            plan.memory.clone(),
+        )
+        .await
+        {
             Ok(designer) => Some(designer),
             Err(problem) => {
                 plan.log(

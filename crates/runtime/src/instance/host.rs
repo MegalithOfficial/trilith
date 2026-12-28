@@ -10,6 +10,7 @@ use crate::{
         },
     },
     manifest::Manifest,
+    meter::Limits,
     sources::{Feed, Sources, media},
     storage::Owner,
     web,
@@ -20,10 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::{Notify, mpsc};
-use wasmtime::{
-    StoreLimits,
-    component::{Accessor, HasSelf, ResourceTable},
-};
+use wasmtime::component::{Accessor, HasSelf, ResourceTable};
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 
 /// How long after a click a widget may open links and the like.
@@ -33,7 +31,7 @@ const CLICK: Duration = Duration::from_secs(10);
 pub struct Host {
     pub(super) wasi: WasiCtx,
     pub(super) table: ResourceTable,
-    pub(super) limits: StoreLimits,
+    pub(super) limits: Limits,
     pub(super) instance: Arc<str>,
     pub(super) manifest: Arc<Manifest>,
     pub(super) sources: Arc<Sources>,

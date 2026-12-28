@@ -45,8 +45,15 @@ pub(super) fn follow(steps: &[Step], place: &Placed, path: &mut PathBuilder) {
     }
 }
 
-pub(super) fn shape(steps: &[Step], place: &Placed, fill: &Paint, window: &mut Window) {
-    let mut path = PathBuilder::fill();
+pub(super) fn shape(
+    steps: &[Step],
+    place: &Placed,
+    fill: &Paint,
+    rule: FillRule,
+    window: &mut Window,
+) {
+    let options = gpui::FillOptions { fill_rule: rule };
+    let mut path = PathBuilder::fill().with_style(PathStyle::Fill(options));
     follow(steps, place, &mut path);
     if let Ok(path) = path.build() {
         window.paint_path(path, background(fill, place.turn));

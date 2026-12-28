@@ -1,5 +1,6 @@
 name = "Blocks"
 font = "Trilith Bricolage"
+icons = "fill"          # or thin, light, regular, bold or duotone
 
 # "wallpaper-…" colours come from the wallpaper and differ between neighbours.
 [colors]

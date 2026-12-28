@@ -2,10 +2,18 @@
 //! the fonts it needs. It says how parts look and knows nothing about any widget.
 
 use crate::desk::wallpaper::Swatch;
+use crate::packages::bundle::{self, Kind};
 use anyhow::{Context, Result, anyhow};
 use gpui::{App, FontWeight, Hsla, Rgba, SpringConfig, black, white};
 use serde::Deserialize;
-use std::{borrow::Cow, path::Path};
+use std::{
+    borrow::Cow,
+    collections::HashSet,
+    hash::{DefaultHasher, Hash, Hasher},
+    path::Path,
+    sync::Mutex,
+};
+use trilith_icons::Weight;
 use trilith_runtime::view::Role;
 
 struct BuiltIn {
@@ -47,6 +55,9 @@ pub struct Style {
     /// What people see in the menu.
     pub name: String,
     pub font: String,
+    /// How thick the lines of icons are, or whether they are filled.
+    #[serde(default)]
+    pub icons: Weight,
     pub colors: Colors,
     pub tile: Tile,
     pub text: Texts,
@@ -193,8 +204,9 @@ impl Type {
 }
 
 impl Motion {
-    pub fn spring(self) -> SpringConfig {
-        SpringConfig::new(self.stiffness, self.damping, 1.)
+    /// `speed` below 1 is slow motion.
+    pub fn spring(self, speed: f32) -> SpringConfig {
+        SpringConfig::new(self.stiffness * speed * speed, self.damping * speed, 1.)
     }
 }
 
@@ -209,14 +221,19 @@ pub fn built_in() -> impl Iterator<Item = (&'static str, String)> {
 /// What the style in `folder` is called, if it is one that works.
 pub fn name(folder: &Path) -> Option<String> {
     let text = std::fs::read_to_string(folder.join("style.toml")).ok()?;
-    Some(toml::from_str::<Style>(&text).ok()?.name)
+    name_in(&text).ok()
+}
+
+/// The same for a style that isn't in a folder yet.
+pub fn name_in(text: &str) -> Result<String> {
+    Ok(toml::from_str::<Style>(text)?.name)
 }
 
 impl Style {
     /// Finds a style by its id. People's own styles win over the built-in ones,
     /// so those can be changed.
     pub fn load(id: &str, cx: &App) -> Result<Self> {
-        let folder = crate::config::data().join("styles").join(id);
+        let folder = bundle::find(Kind::Style, id, None);
         if folder.join("style.toml").exists() {
             return Self::read(&folder, cx);
         }
@@ -243,8 +260,8 @@ impl Style {
 
     fn parse(text: &str, fonts: Vec<Cow<'static, [u8]>>, cx: &App) -> Result<Self> {
         let style: Self = toml::from_str(text)?;
-        if !fonts.is_empty() {
-            cx.text_system().add_fonts(fonts)?;
+        if !add_fonts(fonts, cx)? {
+            return Ok(style);
         }
         let known = cx.text_system().all_font_names();
         for name in style.fonts() {
@@ -314,6 +331,27 @@ impl Style {
     }
 }
 
+/// Makes fonts known to GPUI, unless they are. Adding them again would make it
+/// forget how all text on screen is laid out. Returns whether any were new.
+pub fn add_fonts(mut fonts: Vec<Cow<'static, [u8]>>, cx: &App) -> Result<bool> {
+    static KNOWN: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
+    let mut known = KNOWN.lock().unwrap_or_else(|known| known.into_inner());
+    let known = known.get_or_insert_default();
+    let sum = |font: &[u8]| {
+        let mut hasher = DefaultHasher::new();
+        font.hash(&mut hasher);
+        hasher.finish()
+    };
+    fonts.retain(|font| !known.contains(&sum(font)));
+    if fonts.is_empty() {
+        return Ok(false);
+    }
+    let sums: Vec<_> = fonts.iter().map(|font| sum(font)).collect();
+    cx.text_system().add_fonts(fonts)?;
+    known.extend(sums);
+    Ok(true)
+}
+
 /// Every font file in the `fonts` folder of a style or design.
 pub fn fonts(folder: &Path) -> Result<Vec<Cow<'static, [u8]>>> {
     let Ok(entries) = std::fs::read_dir(folder.join("fonts")) else {
@@ -357,6 +395,8 @@ pub fn install(folder: &Path) -> Result<()> {
         count += usize::from(is_font(&entry.path()));
     }
     std::fs::write(place.join("style.toml"), text)?;
+    // It isn't what someone published any more.
+    let _ = std::fs::remove_file(place.join("origin.toml"));
     println!("Installed the style {} with {count} fonts.", style.name);
     Ok(())
 }

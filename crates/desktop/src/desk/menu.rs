@@ -2,22 +2,22 @@
 //! the menu stays, so that people can look around.
 
 use crate::{
-    arrange,
+    app, arrange,
     config::Value,
-    desk::{self, Desk},
+    desk::{self, Desk, looks},
     packages,
     ui::input::TextInput,
     ui::{self, Colors, icon},
 };
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Bounds, Context, Entity, FocusHandle, KeyDownEvent,
-    Pixels, Point, SharedString, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
-    WindowOptions, div, ease_out_quint, point,
+    AnyElement, App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, Pixels, Point,
+    SharedString, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div,
+    point,
     popup::{PopupAnchor, PopupConstraintAdjustment, PopupGravity, PopupOptions},
     prelude::*,
-    px, rgb, size,
+    px, size,
 };
-use std::{rc::Rc, time::Duration};
+use std::rc::Rc;
 use trilith_runtime::Setting;
 
 const WIDTH: f32 = 248.;
@@ -30,6 +30,7 @@ enum Act {
     /// Use this style for every widget that has none of its own.
     Everywhere(String),
     Toggle(String, bool),
+    More,
     /// Move, resize, add and remove widgets.
     Arrange,
     Remove,
@@ -71,7 +72,6 @@ struct Menu {
     instance: String,
     /// What the arrow keys are on.
     chosen: Option<Act>,
-    /// The switch that was just flipped, which slides.
     flipped: Option<String>,
     fields: Vec<(String, SharedString, Entity<TextInput>)>,
     focus: FocusHandle,
@@ -150,25 +150,17 @@ impl Menu {
     /// What a setting is at the moment.
     fn setting(&self, name: &str, cx: &App) -> Option<Setting> {
         let desk = cx.global::<Desk>();
-        let default = Setting::from(&desk.manifest(&self.instance)?.settings.get(name)?.default);
-        let chosen = desk
-            .slot(&self.instance)?
-            .settings
-            .get(name)
-            .map(Setting::from);
-        let same =
-            |value: &Setting| std::mem::discriminant(value) == std::mem::discriminant(&default);
-        Some(chosen.filter(same).unwrap_or(default))
+        looks::setting(
+            &*desk.manifest(&self.instance)?,
+            desk.slot(&self.instance)?,
+            name,
+        )
     }
 
     fn submit(&mut self, name: &str, text: String, cx: &mut Context<Self>) {
-        let value = match self.setting(name, cx) {
-            Some(Setting::Number(_)) => match text.replace(',', ".").parse() {
-                Ok(number) => Value::Number(number),
-                // What it was is still there to see.
-                Err(_) => return,
-            },
-            _ => Value::Text(text),
+        let now = self.setting(name, cx);
+        let Some(value) = now.and_then(|now| looks::typed(&now, text)) else {
+            return;
         };
         desk::edit_slot(&self.instance, cx, |slot| {
             slot.settings.insert(name.into(), value);
@@ -231,6 +223,7 @@ impl Menu {
             }
             rows.push(Row::Line);
         }
+        rows.push(Row::Plain("More…".into(), Act::More));
         rows.push(Row::Plain("Edit desktop".into(), Act::Arrange));
         rows.push(Row::Plain("Remove".into(), Act::Remove));
         rows
@@ -283,6 +276,13 @@ impl Menu {
                 });
                 self.flipped = Some(name);
             }
+            Act::More => {
+                cx.defer(move |cx| {
+                    desk::close_menu(cx);
+                    app::open(Some(&instance), cx);
+                });
+                return;
+            }
             Act::Arrange => {
                 cx.defer(arrange::open);
                 return;
@@ -307,7 +307,6 @@ impl Menu {
             cx.defer(desk::close_menu);
             return;
         }
-        // Someone may be typing.
         if !self.focus.is_focused(window) {
             return;
         }
@@ -402,42 +401,13 @@ impl Menu {
                     Act::Toggle(name, _) => name.clone(),
                     _ => String::new(),
                 };
-                let slides = self.flipped.as_ref() == Some(&name);
-                let knob = div()
-                    .absolute()
-                    .top(px(2.))
-                    .size(px(14.))
-                    .rounded_full()
-                    .bg(rgb(0xffffff));
-                let left = move |part: f32| px(2. + 12. * if on { part } else { 1. - part });
-                let knob = if slides {
-                    knob.with_animation(
-                        SharedString::from(format!("knob {name} {on}")),
-                        Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
-                        move |knob, part| knob.left(left(part)),
-                    )
-                    .into_any_element()
-                } else {
-                    knob.left(left(1.)).into_any_element()
-                };
+                let switch = ui::switch(&name, on, self.flipped.as_ref() == Some(&name), colors);
                 self.pressable(format!("toggle {name}"), act, colors, cx)
                     .h(height)
                     .flex_none()
                     .px(px(10.))
                     .child(div().flex_1().truncate().child(text))
-                    .child(
-                        div()
-                            .relative()
-                            .w(px(30.))
-                            .h(px(18.))
-                            .rounded_full()
-                            .bg(if on {
-                                colors.accent
-                            } else {
-                                colors.quiet.opacity(0.35)
-                            })
-                            .child(knob),
-                    )
+                    .child(switch)
                     .into_any_element()
             }
             Row::Field(label, input) => div()

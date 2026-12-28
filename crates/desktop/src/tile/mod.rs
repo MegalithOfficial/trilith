@@ -1,6 +1,7 @@
 //! Draws one widget, with its style or as its design wants.
 
 mod draw;
+pub mod icons;
 pub mod scene;
 pub mod style;
 
@@ -17,6 +18,7 @@ use gpui::{
     AnyElement, Context, Corners, Entity, MouseButton, Task, Window, WindowBackgroundAppearance,
     div, prelude::*, px,
 };
+use icons::Icons;
 use std::{borrow::Cow, rc::Rc, sync::Arc};
 use trilith_runtime::{
     State, Widget,
@@ -38,6 +40,13 @@ pub struct Tile {
     pub scale: f32,
     field: Option<Entity<TextInput>>,
     pub stage: Entity<Stage>,
+    /// Those the widget brings along.
+    pub icons: Icons,
+    speed: f32,
+    /// How often its animations were asked for again.
+    replays: usize,
+    /// Whether a style has something to animate in it.
+    moves: bool,
     _watching: Task<()>,
 }
 
@@ -61,6 +70,44 @@ impl Tile {
             scale: 1.,
             field: None,
             stage: cx.new(|_| Stage::new(files)),
+            icons: Icons::default(),
+            speed: 1.,
+            replays: 0,
+            moves: false,
+        }
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.state != State::Loading
+    }
+
+    pub fn replay(&mut self, cx: &mut Context<Self>) {
+        self.replays += 1;
+        self.stage.update(cx, |stage, _| stage.replay());
+        cx.notify();
+    }
+
+    /// Below 1 is slow motion.
+    pub fn set_speed(&mut self, speed: f32, cx: &mut Context<Self>) {
+        if self.speed != speed {
+            self.speed = speed;
+            self.stage.update(cx, |stage, _| stage.speed = speed);
+            cx.notify();
+        }
+    }
+
+    pub fn moves(&self) -> bool {
+        match &self.state {
+            State::Drawn(scene) => Stage::moves(scene),
+            State::Showing(_) => self.moves,
+            _ => false,
+        }
+    }
+
+    pub fn problem(&self) -> Option<&str> {
+        match &self.state {
+            State::Stopped(reason) => Some(reason),
+            _ => None,
         }
     }
 
@@ -179,7 +226,7 @@ impl Tile {
         };
         let this = cx.weak_entity();
         let desk = cx.global::<Desk>();
-        Draw {
+        let mut draw = Draw {
             style: &style,
             around: self.around,
             scale: self.scale,
@@ -189,12 +236,18 @@ impl Tile {
                 let _ = this.update(cx, |this, _| this.widget.act(message, None));
             }),
             picture: &|id| desk.runtime.pictures().get(id),
+            icons: &self.icons,
             field: field.map(|field| field.into_any_element()),
-            next: 0,
+            // Parts with new ids start from the beginning.
+            next: self.replays * 10_000,
+            speed: self.speed,
+            grows: self.replays > 0,
+            moves: false,
             beside: 0.,
-        }
-        .tile(&tree, window)
-        .into_any_element()
+        };
+        let tile = draw.tile(&tree, window);
+        self.moves = draw.moves;
+        tile.into_any_element()
     }
 }
 

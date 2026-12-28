@@ -1,10 +1,10 @@
-// Runs in KWin. Puts away the windows that are open now and brings them back
+// Runs in KWin. Puts away the windows that are open now, ours too, and brings them back
 // when the window we arrange the desktop in closes, whatever the reason.
 // Windows that open in between, such as a screenshot tool, are left alone.
 const PROGRAM = 0; // Replaced by the number of our process.
 const before = workspace.activeWindow;
 const away = workspace.stackingOrder.filter(window =>
-    window.normalWindow && window.minimizable && !window.minimized && window.pid !== PROGRAM
+    window.normalWindow && window.minimizable && !window.minimized
     && (window.desktops.length === 0 || window.desktops.includes(workspace.currentDesktop)));
 let ours = null;
 let back = false;

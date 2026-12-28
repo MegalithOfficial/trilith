@@ -3,7 +3,8 @@
 
 use crate::bindings::trilith::widget::view as wire;
 use std::rc::Rc;
-pub use wire::{Align, Icon, Mark, Paint, Sky, Tone};
+pub use trilith_icons::Icon;
+pub use wire::{Align, Mark, Paint, Sky, Tone};
 
 enum Handler<M> {
     Press(M),
@@ -278,7 +279,6 @@ impl Text {
         self.role(wire::Role::Label)
     }
 
-    /// Good to know.
     pub fn quiet(self) -> Self {
         self.role(wire::Role::Quiet)
     }
@@ -294,8 +294,41 @@ impl Text {
     }
 }
 
-pub fn icon<M: Clone + 'static>(icon: Icon) -> Part<M> {
-    Part::leaf(wire::Part::Icon((icon, Tone::Plain)))
+pub struct Symbol(wire::Symbol);
+
+/// One of the built-in icons: `icon(Icon::CLOUD_RAIN).title()`. It is as large
+/// as a text of the same kind, and the style decides how thick its lines are.
+pub fn icon(icon: Icon) -> Symbol {
+    Symbol(wire::Symbol {
+        icon: icon.name().into(),
+        role: wire::Role::Body,
+        tone: Tone::Plain,
+    })
+}
+
+builder!(Symbol, |icon| wire::Part::Icon(icon.0));
+
+impl Symbol {
+    /// The one thing to see from across the room.
+    pub fn hero(mut self) -> Self {
+        self.0.role = wire::Role::Hero;
+        self
+    }
+
+    pub fn title(mut self) -> Self {
+        self.0.role = wire::Role::Title;
+        self
+    }
+
+    pub fn quiet(mut self) -> Self {
+        self.0.role = wire::Role::Quiet;
+        self
+    }
+
+    pub fn tone(mut self, tone: Tone) -> Self {
+        self.0.tone = tone;
+        self
+    }
 }
 
 /// A picture the runtime holds. `None` shows a stand-in.
@@ -321,7 +354,7 @@ pub fn toggle<M: Clone + 'static>(
     let label = label.into();
     Part::lazy(move |handlers| {
         wire::Part::Button(wire::Button {
-            icon: Some(icon),
+            icon: Some(icon.name().into()),
             label,
             active,
             press: handlers.press(message),

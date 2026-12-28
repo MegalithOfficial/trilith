@@ -11,10 +11,10 @@ use crate::{
     arrange::hidden::Hidden,
     config::{self, Config, Slot},
     desk::layout::{self, Area, Spot},
+    desk::looks,
     desk::{self, Desk, Open},
     packages,
     tile::Tile,
-    tile::style::Surroundings,
     ui::{self, Colors, icon},
 };
 use gpui::{
@@ -168,6 +168,12 @@ struct Arrange {
 }
 
 pub fn open(cx: &mut App) {
+    open_with(None, cx);
+}
+
+/// Also puts a widget on the desktop, close to where its slot says. It only
+/// stays after Apply, like everything else.
+pub fn open_with(new: Option<Slot>, cx: &mut App) {
     let desk = cx.global::<Desk>();
     if desk.arranging.is_some() || desk.leaving {
         return;
@@ -179,6 +185,9 @@ pub fn open(cx: &mut App) {
         history: Vec::new(),
         aside: HashMap::new(),
     });
+    if let Some(slot) = new {
+        desk::add_near(slot, cx);
+    }
     let hiding = cx.background_executor().spawn(async {
         Hidden::new()
             .inspect_err(|error| eprintln!("trilith: other windows stay: {error:#}"))
@@ -257,7 +266,7 @@ fn close_windows(cx: &mut App) {
 }
 
 /// The name of a new widget, which nothing had since arranging began.
-fn new_name(id: &str, desk: &Desk) -> String {
+pub fn new_name(id: &str, desk: &Desk) -> String {
     let mut taken = HashSet::new();
     let arranging = desk.arranging.iter();
     let earlier = arranging.flat_map(|now| now.history.iter().chain([&now.before]));

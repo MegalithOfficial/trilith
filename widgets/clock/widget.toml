@@ -1,6 +1,11 @@
 id = "clock"
 name = "Clock"
 about = "See the time and the date."
+description = """
+A clock that follows the time zone of your computer. Its designs range from a
+station clock with hands to large numerals, and some of them show the seconds."""
+version = "0.1"
+author = "Trilith"
 sizes = ["2x2", "4x2", "6x2", "4x4"]
 facts = 1
 

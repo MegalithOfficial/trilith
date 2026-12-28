@@ -37,15 +37,17 @@ pub mod bindings {
 }
 
 use bindings::trilith::widget::scene as wire;
-pub use wire::{Across, Along, Cap, Fit};
+pub use trilith_icons::Icon;
+pub use wire::{Across, Along, Cap, Fit, Weight};
 
 #[doc(hidden)]
 pub use serde_json;
 
 pub mod prelude {
     pub use crate::{
-        Across, Along, Cap, Color, Fit, Layer, Outline, Paint, Place, Scene, arc, circle, conic,
-        field, gradient, group, image, mix, path, picture, polygon, radial, rect, ring, text,
+        Across, Along, Cap, Color, Fit, Icon, Layer, Outline, Paint, Place, Scene, Weight, arc,
+        circle, conic, field, gradient, group, icon, image, mix, path, picture, polygon, radial,
+        rect, ring, text,
     };
     pub use serde::{Deserialize, Serialize};
 }
@@ -341,6 +343,19 @@ pub fn picture(number: u64, width: f32, height: f32) -> Layer {
     image_from(wire::ImageSource::Picture(number), width, height)
 }
 
+/// One of the built-in icons. The origin is its centre. Give it a
+/// [`fill`](Layer::fill), which can be a gradient, or draw its
+/// [`stroke`](Layer::stroke) bit by bit.
+///
+/// `icon(Icon::CLOUD_RAIN, 48.).style(Weight::Duotone).fill("#fff")`
+pub fn icon(icon: Icon, size: f32) -> Layer {
+    layer(wire::Content::Icon(wire::Icon {
+        name: icon.name().into(),
+        size,
+        weight: Weight::Regular,
+    }))
+}
+
 /// A text field: `field(200., 32., "Add a task", Msg::Add)`.
 pub fn field<M: serde::Serialize>(
     width: f32,
@@ -602,6 +617,14 @@ impl Layer {
         self
     }
 
+    /// How thick the lines of an icon are, or whether it is filled.
+    pub fn style(mut self, weight: Weight) -> Self {
+        if let wire::Content::Icon(icon) = &mut self.wire.content {
+            icon.weight = weight;
+        }
+        self
+    }
+
     // Text.
 
     pub fn font(mut self, family: &str) -> Self {
@@ -614,6 +637,9 @@ impl Layer {
     pub fn size(mut self, size: f32) -> Self {
         if let wire::Content::Field(field) = &mut self.wire.content {
             field.size = size;
+        }
+        if let wire::Content::Icon(icon) = &mut self.wire.content {
+            icon.size = size;
         }
         self.text(|text| text.size = size)
     }

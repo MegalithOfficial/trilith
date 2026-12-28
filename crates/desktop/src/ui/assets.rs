@@ -3,42 +3,26 @@
 use anyhow::Result;
 use gpui::{AssetSource, SharedString};
 use std::borrow::Cow;
-
-macro_rules! assets {
-    ($($name:literal),* $(,)?) => {
-        [$(($name, include_bytes!(concat!("../../assets/", $name)).as_slice())),*]
-    };
-}
+use trilith_icons::Weight;
 
 pub struct Assets;
 
+pub fn icon(name: &str, weight: Weight) -> String {
+    format!("icons/{}/{name}.svg", weight.name())
+}
+
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        Ok(assets![
-            "icons/check.svg",
-            "icons/chevron-down.svg",
-            "icons/chevron-left.svg",
-            "icons/chevron-right.svg",
-            "icons/chevron-up.svg",
-            "icons/dot-fill.svg",
-            "icons/gear.svg",
-            "icons/link-external.svg",
-            "icons/next.svg",
-            "icons/pause.svg",
-            "icons/pin.svg",
-            "icons/play.svg",
-            "icons/plus.svg",
-            "icons/previous.svg",
-            "icons/search.svg",
-            "icons/sync.svg",
-            "icons/x.svg",
-        ]
-        .into_iter()
-        .find(|(name, _)| *name == path)
-        .map(|(_, bytes)| Cow::Borrowed(bytes)))
+        Ok(find(path).map(|svg| Cow::Owned(svg.into_bytes())))
     }
 
     fn list(&self, _: &str) -> Result<Vec<SharedString>> {
         Ok(Vec::new())
     }
+}
+
+fn find(path: &str) -> Option<String> {
+    let (weight, name) = path.strip_prefix("icons/")?.split_once('/')?;
+    let weight = Weight::ALL.into_iter().find(|one| one.name() == weight)?;
+    Some(trilith_icons::svg(name.strip_suffix(".svg")?, weight))
 }

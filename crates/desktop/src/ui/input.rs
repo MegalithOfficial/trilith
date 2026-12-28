@@ -35,6 +35,7 @@ pub(crate) struct TextInput {
     content: SharedString,
     pub placeholder: SharedString,
     pub on_submit: Option<Submitted>,
+    pub stays: bool,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -52,6 +53,7 @@ impl TextInput {
             content: SharedString::default(),
             placeholder: SharedString::default(),
             on_submit: None,
+            stays: false,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -61,9 +63,13 @@ impl TextInput {
         }
     }
 
+    pub fn text(&self) -> &str {
+        self.content.trim()
+    }
+
     fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.content.trim().to_owned();
-        if text.is_empty() {
+        if text.is_empty() || self.stays {
             return;
         }
         self.reset(window, cx);

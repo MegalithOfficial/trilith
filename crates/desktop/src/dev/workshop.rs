@@ -23,7 +23,7 @@ pub(super) struct Workshop {
 
 impl Workshop {
     fn tell(&self, news: News) {
-        // Fails only when the window is gone, and the program with it.
+        // Fails only when nobody looks any more, and then this ends soon.
         let _ = self.news.send_blocking(news);
     }
 
@@ -119,7 +119,7 @@ impl Workshop {
                 .flatten()
             {
                 folders.push(folder.clone());
-                folders.extend(["src", "fonts", "images"].map(|name| folder.join(name)));
+                folders.extend(["src", "fonts", "images", "icons"].map(|name| folder.join(name)));
             }
             for folder in folders {
                 if folder.is_dir() && !watched.contains(&folder) {
@@ -130,7 +130,12 @@ impl Workshop {
 
             (widget, design, files) = (false, false, false);
             while !(widget || design || files) {
-                let mut paths = changes.recv()?;
+                let mut paths = match changes.recv_timeout(Duration::from_millis(500)) {
+                    Ok(paths) => paths,
+                    Err(mpsc::RecvTimeoutError::Timeout) if self.news.is_closed() => return Ok(()),
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(gone) => return Err(gone.into()),
+                };
                 // Saving makes several changes in a row.
                 while let Ok(more) = changes.recv_timeout(Duration::from_millis(30)) {
                     paths.extend(more);
@@ -142,6 +147,7 @@ impl Workshop {
                     if let Some(folder) = &project.design {
                         design |= Self::concerns(path, folder, &self.design_files);
                     }
+                    files |= path.starts_with(project.widget.join("icons"));
                     files |=
                         [&project.design, &project.style]
                             .into_iter()

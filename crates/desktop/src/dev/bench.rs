@@ -13,8 +13,10 @@ pub(super) enum Status {
 }
 
 /// The window with one tile for every size.
-pub(super) struct Bench {
+pub struct Bench {
     pub(super) project: Project,
+    /// What its instances are called before their size.
+    prefix: &'static str,
     pub(super) runtime: Arc<Runtime>,
     pub(super) package: Option<Package>,
     pub(super) design: Option<Design>,
@@ -41,6 +43,62 @@ pub(super) fn mono() -> Option<String> {
 }
 
 impl Bench {
+    /// Starts to build and watch `project`, until it is dropped. `around` is
+    /// the colours of the wallpaper and whether it is dark.
+    pub fn new(
+        project: Project,
+        prefix: &'static str,
+        runtime: Arc<Runtime>,
+        around: (Palette, bool),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (send, news) = async_channel::unbounded();
+        let workshop = Workshop {
+            project: project.clone(),
+            runtime: runtime.clone(),
+            news: send,
+            widget_files: HashSet::new(),
+            design_files: HashSet::new(),
+        };
+        let started = std::thread::Builder::new()
+            .name("workshop".into())
+            .spawn(move || {
+                if let Err(problem) = workshop.run() {
+                    eprintln!("trilith: files aren't watched any more: {problem:#}");
+                }
+            });
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(news) = news.recv().await {
+                let update = this.update_in(cx, |bench, window, cx| bench.news(news, window, cx));
+                if update.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        Self {
+            project,
+            prefix,
+            runtime,
+            package: None,
+            design: None,
+            tiles: Vec::new(),
+            status: match started {
+                Ok(_) => Status::Building,
+                Err(problem) => Status::Failed(format!("{problem:#}").into()),
+            },
+            slow: false,
+            palette: around.0,
+            dark: around.1,
+            wallpaper: wallpaper::current().map(|(path, _)| path),
+            focus,
+            mono: mono().unwrap_or_else(|| "DejaVu Sans Mono".into()).into(),
+        }
+    }
+
     fn style(&self, cx: &App) -> Result<Style> {
         match &self.project.style {
             Some(folder) => Style::read(folder, cx),
@@ -134,10 +192,12 @@ impl Bench {
 
     fn refresh_files(&mut self, cx: &mut Context<Self>) -> Result<()> {
         let style = self.style(cx)?;
+        let folder = self.project.widget.clone();
         for (_, tile) in &self.tiles {
             let files = self.files(cx)?;
             tile.update(cx, |tile, cx| {
                 tile.style = style.clone();
+                tile.icons = Icons::of(&folder);
                 tile.stage.update(cx, |stage, _| stage.set_files(files));
                 cx.notify();
             });
@@ -173,7 +233,7 @@ impl Bench {
         let run = |size: Size| {
             let place = place(size, self.dark, &self.palette);
             self.runtime.run(
-                &size.to_string(),
+                &format!("{}{size}", self.prefix),
                 &package,
                 self.design.clone(),
                 place,
@@ -195,9 +255,11 @@ impl Bench {
                 swatch: self.palette.tiles[index % self.palette.tiles.len()],
                 dark: self.dark,
             };
+            let folder = self.project.widget.clone();
             let (files, style, speed) = (self.files(cx)?, style.clone(), self.speed());
             let tile = cx.new(|cx| {
-                let tile = Tile::new(widget, size, style, around, files, cx);
+                let mut tile = Tile::new(widget, size, style, around, files, cx);
+                tile.icons = Icons::of(&folder);
                 tile.stage.update(cx, |stage, _| stage.speed = speed);
                 tile
             });
@@ -423,24 +485,27 @@ impl Render for Bench {
     }
 }
 
-/// Each size is an instance of its own, named after it.
-pub(super) fn answer(bench: &mut Bench, size: &str, event: Event, cx: &mut Context<Bench>) {
-    use trilith_runtime::Level;
-    match event {
-        Event::Log(level, text) => {
-            println!("{size}: {text}");
-            if level == Level::Error {
-                let text = text
-                    .lines()
-                    .filter(|line| !line.starts_with("note: run with"));
-                let text = text.collect::<Vec<_>>().join("\n");
-                bench.status = Status::Crashed(format!("{size}: {text}").into());
-                cx.notify();
+impl Bench {
+    /// Each size is an instance of its own, named after it.
+    pub fn answer(&mut self, instance: &str, event: Event, cx: &mut Context<Self>) {
+        let size = instance.strip_prefix(self.prefix).unwrap_or(instance);
+        use trilith_runtime::Level;
+        match event {
+            Event::Log(level, text) => {
+                println!("{size}: {text}");
+                if level == Level::Error {
+                    let text = text
+                        .lines()
+                        .filter(|line| !line.starts_with("note: run with"));
+                    let text = text.collect::<Vec<_>>().join("\n");
+                    self.status = Status::Crashed(format!("{size}: {text}").into());
+                    cx.notify();
+                }
             }
+            Event::Open(url) => cx.open_url(&url),
+            Event::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Event::Notify { title, body } => println!("{size}: notification: {title}: {body}"),
+            Event::Set(name, value) => println!("{size}: set {name} to {value:?}"),
         }
-        Event::Open(url) => cx.open_url(&url),
-        Event::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
-        Event::Notify { title, body } => println!("{size}: notification: {title}: {body}"),
-        Event::Set(name, value) => println!("{size}: set {name} to {value:?}"),
     }
 }

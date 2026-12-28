@@ -1,6 +1,11 @@
 id = "disk"
 name = "Disk"
 about = "See how much space is left."
+description = """
+How much space is left on the disk that a folder is on. Choose another folder
+to watch another disk."""
+version = "0.1"
+author = "Trilith"
 sizes = ["2x2"]
 
 [permissions]

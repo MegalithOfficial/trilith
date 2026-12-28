@@ -15,6 +15,14 @@ pub struct Manifest {
     pub name: String,
     /// One line for the catalogue, starting with a verb.
     pub about: String,
+    /// More about it, for its own page. An empty line starts a paragraph.
+    #[serde(default)]
+    pub description: String,
+    /// Such as `"1.2"`, for people to see.
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub author: String,
     /// The sizes it looks right in, such as `"4x2"`. The first is the default.
     pub sizes: Vec<Size>,
     /// Which version of its facts and messages this is. It goes up when one is
@@ -155,6 +163,30 @@ pub struct Permissions {
     pub notify: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Web,
+    Account,
+    Computer,
+    Media,
+    Notify,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Access {
+    pub kind: Kind,
+    pub text: String,
+}
+
+impl Access {
+    fn new(kind: Kind, text: impl Into<String>) -> Self {
+        Self {
+            kind,
+            text: text.into(),
+        }
+    }
+}
+
 /// A setting, from which the settings window makes a control.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -239,14 +271,15 @@ impl Permissions {
     }
 
     /// What to tell people before they add the widget.
-    pub fn describe(&self) -> Vec<String> {
+    pub fn describe(&self) -> Vec<Access> {
         let mut lines = Vec::new();
         for host in &self.hosts {
-            lines.push(format!("Connect to {host}"));
+            lines.push(Access::new(Kind::Web, format!("Connect to {host}")));
         }
         for secret in &self.secrets {
-            lines.push(format!(
-                "Use your {secret} account, without seeing its password"
+            lines.push(Access::new(
+                Kind::Account,
+                format!("Use your {secret} account, without seeing its password"),
             ));
         }
         if !self.system.is_empty() {
@@ -255,13 +288,16 @@ impl Permissions {
                 .iter()
                 .map(|system| format!("{system:?}").to_lowercase())
                 .collect();
-            lines.push(format!("Read the state of your {}", parts.join(", ")));
+            lines.push(Access::new(
+                Kind::Computer,
+                format!("Read the state of your {}", parts.join(", ")),
+            ));
         }
         if self.media {
-            lines.push("See and control what is playing".into());
+            lines.push(Access::new(Kind::Media, "See and control what is playing"));
         }
         if self.notify {
-            lines.push("Send notifications".into());
+            lines.push(Access::new(Kind::Notify, "Send notifications"));
         }
         lines
     }

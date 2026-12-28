@@ -6,6 +6,7 @@ mod shapes;
 mod text;
 
 use crate::tile::style::{Gauge, Style, Surroundings, Type};
+use crate::{tile::icons::Icons, ui::assets};
 use gpui::{
     AnimationExt as _, AnyElement, App, Bounds, ElementId, FontWeight, Hsla, Image, ImageFormat,
     PathBuilder, Pixels, Point, SharedString, SpringAnimation, Svg, TextRun, Window, canvas, div,
@@ -13,9 +14,10 @@ use gpui::{
 };
 use shapes::*;
 use std::{rc::Rc, sync::Arc};
+use trilith_icons::Weight;
 use trilith_runtime::view::{
-    Align, Amount, Button, Chart, ChartKind, Drawing, Form, Icon, Item, Items, Mark, Message,
-    Month, Paint, Part, Role, Sky, Tab, Text, Tone,
+    Align, Amount, Button, Chart, ChartKind, Drawing, Form, Item, Items, Mark, Message, Month,
+    Paint, Part, Role, Sky, Tab, Text, Tone,
 };
 use trilith_runtime::{Node, Tree};
 
@@ -32,33 +34,25 @@ pub struct Draw<'a> {
     pub height: f32,
     pub press: Press,
     pub picture: &'a dyn Fn(u64) -> Option<Arc<Vec<u8>>>,
+    /// Those the widget brings along.
+    pub icons: &'a Icons,
     /// The text field, when there is one: it lives longer than a view.
     pub field: Option<AnyElement>,
     pub next: usize,
+    /// Below 1 is slow motion.
+    pub speed: f32,
+    /// Whether everything that appears grows from nothing.
+    pub grows: bool,
+    pub moves: bool,
     /// Width that a hero has to leave for what stands beside it.
     pub beside: f32,
 }
 
 const ON_ACCENT_MIN: f32 = 0.6;
 
-fn icon(icon: Icon, size: f32, color: Hsla) -> Svg {
-    let name = match icon {
-        Icon::Add => "plus",
-        Icon::Check => "check",
-        Icon::Close => "x",
-        Icon::Dot => "dot-fill",
-        Icon::Link => "link-external",
-        Icon::Next => "next",
-        Icon::Pause => "pause",
-        Icon::Pin => "pin",
-        Icon::Play => "play",
-        Icon::Previous => "previous",
-        Icon::Refresh => "sync",
-        Icon::Search => "search",
-        Icon::Settings => "gear",
-    };
+fn icon(name: &str, weight: Weight, size: f32, color: Hsla) -> Svg {
     svg()
-        .path(format!("icons/{name}.svg"))
+        .path(assets::icon(name, weight))
         .size(px(size))
         .flex_none()
         .text_color(color)
@@ -71,6 +65,18 @@ fn is_light(color: Hsla) -> bool {
 }
 
 impl Draw<'_> {
+    /// A built-in icon as the style wants it, or one of the widget's own.
+    fn icon(&self, name: &str, size: f32, color: Hsla) -> Svg {
+        match self.icons.get(name) {
+            Some(file) => svg()
+                .data(&file)
+                .size(px(size))
+                .flex_none()
+                .text_color(color),
+            None => icon(name, self.style.icons, size, color),
+        }
+    }
+
     /// Pixels of a tile at its full size.
     fn px(&self, length: f32) -> Pixels {
         px(length * self.scale)
@@ -136,7 +142,11 @@ impl Draw<'_> {
         element: gpui::Div,
         apply: impl FnOnce(gpui::Div, f32) -> gpui::Div + 'static,
     ) -> AnyElement {
-        let spring = SpringAnimation::new(self.style.motion.spring()).to(value);
+        self.moves = true;
+        let mut spring = SpringAnimation::new(self.style.motion.spring(self.speed)).to(value);
+        if self.grows {
+            spring = spring.from(0.);
+        }
         element
             .with_spring(self.id("level"), spring, move |element, value| {
                 apply(element, value.clamp(0., 1.))
@@ -299,12 +309,16 @@ impl Draw<'_> {
                 .into_any_element(),
             Part::Spacer => div().into_any_element(),
             Part::Text(text) => self.text(text, window),
-            Part::Icon((shape, tone)) => {
-                let color = match tone {
+            Part::Icon(symbol) => {
+                let color = match symbol.tone {
                     Tone::Plain => self.ink(),
-                    tone => self.fill(*tone),
+                    tone => self.fill(tone),
                 };
-                icon(*shape, 18. * self.scale, color).into_any_element()
+                // A line of text is higher than its letters, and so are icons.
+                let text = self.style.text(symbol.role);
+                let room = self.height - 2. * self.style.tile.padding;
+                let size = (text.size * 1.25).min(room.max(1.));
+                self.icon(&symbol.icon, size, color).into_any_element()
             }
             Part::Image(image) => self.image(image.picture),
             Part::Button(button) => self.button(button),
@@ -418,8 +432,11 @@ impl Draw<'_> {
             .rounded(px(self.style.item.radius))
             .bg(back)
             .text_color(color);
-        element = match button.icon {
-            Some(shape) => element.child(icon(shape, 18. * self.scale, color)),
+        element = match &button.icon {
+            Some(name) => {
+                let size = 18. * self.scale;
+                element.child(self.icon(name, size, color))
+            }
             None => element.px(self.px(12.)).child(button.label.clone()),
         };
         self.pressable(element, Some(button.press))

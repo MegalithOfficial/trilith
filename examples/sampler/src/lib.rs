@@ -43,9 +43,14 @@ impl Widget for Sampler {
 
     fn view(&self, _: &Moment, _: Size) -> View<Msg> {
         col![
-            text(format!("Pressed {} times", self.presses))
-                .title()
-                .press(Msg::Press),
+            row![
+                icon(Icon::CLOUD_SUN).title(),
+                icon(Icon::GITHUB_ISSUE_OPENED).title(),
+                icon(Icon::file("icons/leaf.svg")).title(),
+                text(format!("Pressed {} times", self.presses)).title(),
+                spacer(),
+                button(Icon::HAND_TAP, "Press", Msg::Press),
+            ],
             text(format!("You said {}", self.said)),
             field("Say something", Msg::Say),
         ]

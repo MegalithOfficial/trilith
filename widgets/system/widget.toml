@@ -1,6 +1,11 @@
 id = "system"
 name = "System"
 about = "See how busy the computer is."
+description = """
+How hard the processor and the graphics card are working and how much memory
+is in use, updated while you watch."""
+version = "0.1"
+author = "Trilith"
 sizes = ["4x2", "2x2"]
 
 [permissions]

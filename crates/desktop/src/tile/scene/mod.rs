@@ -2,6 +2,7 @@
 //! are; the frames in between are made here.
 
 mod files;
+mod icon;
 mod motion;
 mod paint;
 mod path;
@@ -15,6 +16,7 @@ use gpui::{
     SpringState, StrokeOptions, TextRun, Window, canvas, div, font, linear_color_stop,
     linear_gradient, point, prelude::*, px, size, solid_background,
 };
+use icon::icon;
 use motion::*;
 use paint::*;
 use path::*;
@@ -76,11 +78,16 @@ impl Stage {
         self.images.clear();
     }
 
-    /// Lets everything appear again.
     pub fn replay(&mut self) {
         self.moving.clear();
         self.last = None;
         self.clock = 0.;
+    }
+
+    /// Whether anything in `scene` moves by itself or when it appears.
+    pub fn moves(scene: &Scene) -> bool {
+        let mut layers = scene.layers.iter();
+        layers.any(|layer| layer.enter.is_some() || layer.cycle.is_some())
     }
 
     /// Layers without a name go by their number.
@@ -480,6 +487,10 @@ fn reach(
         Content::Block(shape) => block(shape),
         Content::Image(image) => block(&image.block),
         Content::Field(field) => block(&field.block),
+        Content::Icon(icon) => {
+            let half = icon.size / 2.;
+            around(&[(-half, -half), (half, -half), (half, half), (-half, half)])
+        }
         Content::Path(steps) => {
             let points: Vec<_> = steps
                 .iter()

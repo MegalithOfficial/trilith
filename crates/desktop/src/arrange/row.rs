@@ -56,30 +56,21 @@ impl Arrange {
             .collect()
     }
 
-    /// The designs made for a widget, then the styles.
     fn looks_on_offer(id: &str, cx: &App) -> Vec<Offer> {
         let Some(widget) = packages::widget(id) else {
             return Vec::new();
         };
-        let designs = packages::designs(&widget).into_iter().map(|design| {
-            let slot = Slot {
-                design: Some(design.id),
-                ..Slot::new(id, (0, 0))
-            };
-            (slot, design.sizes, design.name, "Design")
-        });
-        let usual = &cx.global::<Desk>().config.style;
-        let styles = packages::styles().into_iter().map(|style| {
-            let slot = Slot {
-                style: (style.id != *usual).then_some(style.id),
-                ..Slot::new(id, (0, 0))
-            };
-            (slot, widget.sizes.clone(), style.name, "Style")
-        });
-        designs
-            .chain(styles)
-            .filter_map(|(slot, sizes, name, kind)| {
-                Self::offer(slot, &sizes, name, kind.to_owned())
+        let looks = looks::looks(&widget, cx).into_iter();
+        looks
+            .filter_map(|look| {
+                let mut slot = Slot::new(id, (0, 0));
+                look.put_on(&mut slot);
+                let kind = if look.design.is_some() {
+                    "Design"
+                } else {
+                    "Style"
+                };
+                Self::offer(slot, &look.sizes, look.name, kind.to_owned())
             })
             .collect()
     }
@@ -201,31 +192,6 @@ impl Arrange {
         cx.notify();
     }
 
-    /// Runs a widget in the row, on its own terms.
-    fn preview(offer: &Offer, index: usize, cx: &mut App) -> anyhow::Result<Entity<Tile>> {
-        let style = desk::load_style(&offer.slot, cx)?;
-        let (design, files) = desk::wanted_design(&offer.slot, cx);
-        let desk = cx.global::<Desk>();
-        let package = desk::load_widget(&desk.runtime, &offer.slot.id)?;
-        let around = Surroundings {
-            swatch: desk.palette.tiles[index % desk.palette.tiles.len()],
-            dark: true,
-        };
-        let widget = desk.runtime.run(
-            &format!("preview-{}", offer.slot.id),
-            &package,
-            design,
-            desk::place(offer.size, true, &desk.palette),
-            &Default::default(),
-        );
-        let (size, scale) = (offer.size, offer.scale);
-        Ok(cx.new(|cx| {
-            let mut tile = Tile::new(widget, size, style, around, files, cx);
-            tile.scale = scale;
-            tile
-        }))
-    }
-
     /// Stops the widgets that are out of view, and starts one that came into
     /// it. One at a time, so that nothing stutters.
     pub(super) fn load_next(&mut self, cx: &mut App) {
@@ -248,7 +214,13 @@ impl Arrange {
                 (offer.tile, offer.seen) = (None, 0.);
             } else if offer.tile.is_none() && !offer.broken && !started {
                 started = true;
-                match Self::preview(offer, place.unwrap_or(index), cx) {
+                let how = looks::Preview {
+                    size: offer.size,
+                    scale: offer.scale,
+                    dark: true,
+                    index: place.unwrap_or(index),
+                };
+                match looks::preview(&offer.slot, how, cx) {
                     Ok(tile) => offer.tile = Some(tile),
                     Err(error) => {
                         offer.broken = true;
@@ -288,11 +260,7 @@ impl Arrange {
         let page = self.page();
         let (more_before, more_after) = (page.start > 0, page.end < self.offers.len());
         let arrow = |forward: bool, on: bool, cx: &mut Context<Self>| {
-            let shape = if forward {
-                "chevron-right"
-            } else {
-                "chevron-left"
-            };
+            let shape = if forward { "caret-right" } else { "caret-left" };
             div()
                 .id(shape)
                 .w(px(ARROW - 12.))
@@ -432,7 +400,7 @@ impl Arrange {
                         .rounded(px(9.))
                         .cursor_pointer()
                         .hover(|style| style.bg(colors.hover))
-                        .child(icon("chevron-left", 16., colors.ink))
+                        .child(icon("caret-left", 16., colors.ink))
                         .child(name)
                         .on_click(cx.listener(|this, _, _, cx| this.show(Shelf::Widgets, cx))),
                 )
@@ -535,9 +503,9 @@ impl Arrange {
                     .hover(|style| style.bg(colors.hover))
                     .child(icon(
                         if self.folded {
-                            "chevron-up"
+                            "caret-up"
                         } else {
-                            "chevron-down"
+                            "caret-down"
                         },
                         16.,
                         colors.ink,

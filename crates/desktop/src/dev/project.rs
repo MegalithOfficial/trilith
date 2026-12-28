@@ -1,10 +1,11 @@
 //! What is being worked on.
 
 use super::*;
+use crate::packages::bundle::{self, Kind};
 
 /// What to show and where it comes from.
 #[derive(Clone, Default)]
-pub(super) struct Project {
+pub struct Project {
     /// Compiled and watched when it is source code, or else as installed.
     pub(super) widget: PathBuf,
     pub(super) design: Option<PathBuf>,
@@ -75,6 +76,33 @@ impl Project {
         Ok(project)
     }
 
+    /// The widget, design or style in `folder`. A style is shown on a widget
+    /// that is installed.
+    pub fn open(folder: &Path) -> Result<Self> {
+        let folder = folder.to_str().context("the folder has an unusual name")?;
+        if !Path::new(folder).join("style.toml").exists() {
+            return Self::parse(&[folder]);
+        }
+        let widgets = crate::packages::widgets();
+        let widget = widgets
+            .iter()
+            .find(|widget| widget.id == "system")
+            .or(widgets.first())
+            .context("a style needs an installed widget to be shown on")?;
+        let widget = bundle::find(Kind::Widget, &widget.id, None);
+        Self::parse(&[
+            folder,
+            widget
+                .to_str()
+                .context("the home folder has an unusual name")?,
+        ])
+    }
+
+    pub fn folder(&self) -> &Path {
+        let own = self.design.as_ref().or(self.style.as_ref());
+        own.unwrap_or(&self.widget)
+    }
+
     /// The widget a design draws: a folder around it, or an installed one.
     fn widget_of(design: &Path) -> Result<PathBuf> {
         let wanted = DesignManifest::read(&design.join("design.toml"))?.widget;
@@ -85,7 +113,7 @@ impl Project {
         if let Some(folder) = around {
             return Ok(folder.into());
         }
-        let installed = config::data().join("widgets").join(&wanted);
+        let installed = bundle::find(Kind::Widget, &wanted, None);
         if installed.join("widget.toml").exists() {
             return Ok(installed);
         }

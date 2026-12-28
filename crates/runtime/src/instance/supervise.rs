@@ -1,7 +1,10 @@
 //! Starts a widget, stops it when it hangs and starts it again when it crashes.
 
-use super::{Event, Host, LONGEST_TURN, Look, MOST_MEMORY, Order, Plan, State, serve::serve};
-use crate::bindings::{Setting, WidgetPre, trilith::widget::host::Level};
+use super::{Event, Host, LONGEST_TURN, Look, Order, Plan, State, serve::serve};
+use crate::{
+    bindings::{Setting, WidgetPre, trilith::widget::host::Level},
+    meter::Limits,
+};
 use anyhow::Result;
 use std::{
     collections::BTreeMap,
@@ -14,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::{Notify, mpsc};
-use wasmtime::{Store, StoreLimitsBuilder, UpdateDeadline, component::ResourceTable};
+use wasmtime::{Store, UpdateDeadline, component::ResourceTable};
 use wasmtime_wasi::{WasiCtxBuilder, p2::pipe::MemoryOutputPipe};
 
 /// Runs the widget, and starts it again when it crashes.
@@ -114,10 +117,7 @@ async fn run(
             // No files, no arguments, no environment and no addresses.
             wasi: WasiCtxBuilder::new().stderr(output).build(),
             table: ResourceTable::new(),
-            limits: StoreLimitsBuilder::new()
-                .memory_size(MOST_MEMORY)
-                .instances(16)
-                .build(),
+            limits: Limits::new(plan.memory.clone()),
             instance: plan.instance.clone(),
             manifest: plan.package.manifest.clone(),
             sources: plan.sources.clone(),

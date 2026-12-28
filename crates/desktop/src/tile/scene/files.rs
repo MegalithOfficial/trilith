@@ -38,9 +38,7 @@ impl Files {
                 bytes: bytes.to_vec(),
             });
         }
-        if !fonts.is_empty() {
-            cx.text_system().add_fonts(fonts)?;
-        }
+        crate::tile::style::add_fonts(fonts, cx)?;
         Ok(Self {
             images: folder.join("images"),
             faces,

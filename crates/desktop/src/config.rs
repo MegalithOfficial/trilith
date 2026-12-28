@@ -21,6 +21,9 @@ pub const PITCH: f32 = CELL + GAP;
 pub struct Config {
     /// What widgets look like unless they say otherwise.
     pub style: String,
+    /// Whether to look for a newer Trilith when the window opens.
+    #[serde(skip_serializing_if = "Clone::clone")]
+    pub updates: bool,
     #[serde(rename = "widget")]
     pub widgets: Vec<Slot>,
 }
@@ -102,6 +105,7 @@ impl Default for Config {
         };
         Self {
             style: "glass".into(),
+            updates: true,
             widgets: vec![
                 slot("clock", -1, 0, "2x2"),
                 slot("disk", -3, 0, "2x2"),
@@ -137,6 +141,14 @@ pub fn state() -> PathBuf {
 /// Where installed widgets and people's own styles are.
 pub fn data() -> PathBuf {
     dir("XDG_DATA_HOME", ".local/share")
+}
+
+/// Where the widgets are that came with the program: `/usr/share/trilith` for
+/// `/usr/bin/trilith`, and the same next to it anywhere else.
+pub fn shared() -> Option<PathBuf> {
+    let program = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let folder = program.parent()?.parent()?.join("share/trilith");
+    (folder.is_dir() && folder != data()).then_some(folder)
 }
 
 impl Config {

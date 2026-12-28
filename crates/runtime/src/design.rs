@@ -8,7 +8,8 @@ use crate::{
             Block, Content, Corners, Gradient, Image, Paint, Point, Pose, Scene, Step, Stroke,
         },
     },
-    instance::{LONGEST_TURN, MOST_MEMORY},
+    instance::LONGEST_TURN,
+    meter::{Limits, Meter},
 };
 use anyhow::{Result, anyhow, ensure};
 use std::{
@@ -16,7 +17,7 @@ use std::{
     time::Instant,
 };
 use wasmtime::{
-    Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline,
+    Engine, Store, UpdateDeadline,
     component::{Linker, ResourceTable},
 };
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView, p2::pipe::MemoryOutputPipe};
@@ -31,7 +32,7 @@ const DEEPEST: usize = 24;
 pub struct Bare {
     wasi: WasiCtx,
     table: ResourceTable,
-    limits: StoreLimits,
+    limits: Limits,
 }
 
 impl WasiView for Bare {
@@ -52,17 +53,19 @@ pub struct Designer {
 }
 
 impl Designer {
-    pub async fn new(engine: &Engine, linker: &Linker<Bare>, design: &Design) -> Result<Self> {
+    pub async fn new(
+        engine: &Engine,
+        linker: &Linker<Bare>,
+        design: &Design,
+        meter: Meter,
+    ) -> Result<Self> {
         let output = MemoryOutputPipe::new(16 << 10);
         let mut store = Store::new(
             engine,
             Bare {
                 wasi: WasiCtxBuilder::new().stderr(output.clone()).build(),
                 table: ResourceTable::new(),
-                limits: StoreLimitsBuilder::new()
-                    .memory_size(MOST_MEMORY)
-                    .instances(16)
-                    .build(),
+                limits: Limits::new(meter),
             },
         );
         store.limiter(|bare| &mut bare.limits);
@@ -209,6 +212,14 @@ fn check(scene: &mut Scene) -> Result<()> {
             Content::Group => {}
             Content::Block(shape) => block(shape),
             Content::Image(Image { block: shape, .. }) => block(shape),
+            Content::Icon(icon) => {
+                ensure!(
+                    !icon.name.contains('/'),
+                    "a design shows files of its own with `image`, not `icon`"
+                );
+                number(&mut icon.size);
+                icon.size = icon.size.clamp(1., 4000.);
+            }
             Content::Field(field) => {
                 block(&mut field.block);
                 number(&mut field.size);

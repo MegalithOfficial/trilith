@@ -10,6 +10,7 @@
 mod design;
 mod instance;
 pub mod manifest;
+mod meter;
 mod sources;
 mod storage;
 mod tree;
@@ -46,10 +47,17 @@ pub use sources::Pictures;
 pub use storage::Storage;
 pub use tree::{Node, Tree};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
+use bindings::WidgetPre;
+use design_bindings::DesignPre;
 use instance::Host;
 use sources::Sources;
-use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime},
+};
 use tokio::sync::mpsc;
 use wasmtime::{
     Config, Engine,
@@ -83,6 +91,8 @@ pub struct Runtime {
     sources: Arc<Sources>,
     events: mpsc::UnboundedSender<(Arc<str>, Event)>,
     tokio: tokio::runtime::Runtime,
+    /// What was loaded before, by its file and when that was written.
+    loaded: Mutex<HashMap<PathBuf, (SystemTime, u64, Component)>>,
 }
 
 impl Runtime {
@@ -133,6 +143,7 @@ impl Runtime {
                 sources: Arc::new(Sources::new(Arc::new(secrets), Storage::new(state))),
                 events,
                 tokio,
+                loaded: Mutex::default(),
             },
             receiver,
         ))
@@ -142,21 +153,49 @@ impl Runtime {
     pub fn load(&self, wasm: &Path, manifest: Manifest) -> Result<Package> {
         Ok(Package {
             manifest: Arc::new(manifest),
-            component: self.compile(wasm)?,
+            component: self.compile(wasm, |component| {
+                WidgetPre::new(self.linker.instantiate_pre(component)?).map(drop)
+            })?,
         })
     }
 
     pub fn load_design(&self, wasm: &Path, manifest: DesignManifest) -> Result<Design> {
         Ok(Design {
             manifest: Arc::new(manifest),
-            component: self.compile(wasm)?,
+            component: self.compile(wasm, |component| {
+                DesignPre::new(self.design_linker.instantiate_pre(component)?).map(drop)
+            })?,
         })
     }
 
-    fn compile(&self, wasm: &Path) -> Result<Component> {
-        Component::from_file(&self.engine, wasm)
+    /// `check` says whether it has everything it should, and wants nothing else.
+    fn compile(
+        &self,
+        wasm: &Path,
+        check: impl FnOnce(&Component) -> wasmtime::Result<()>,
+    ) -> Result<Component> {
+        let context = || format!("couldn't load {}", wasm.display());
+        let file = std::fs::metadata(wasm).with_context(context)?;
+        let (written, length) = (file.modified()?, file.len());
+        let loaded = || {
+            self.loaded
+                .lock()
+                .unwrap_or_else(|loaded| loaded.into_inner())
+        };
+        if let Some((when, size, component)) = loaded().get(wasm)
+            && (*when, *size) == (written, length)
+        {
+            return Ok(component.clone());
+        }
+        let component = Component::from_file(&self.engine, wasm)
             .map_err(anyhow::Error::from)
-            .with_context(|| format!("couldn't load {}", wasm.display()))
+            .with_context(context)?;
+        // The reason would only name parts of the contract.
+        check(&component).map_err(|_| {
+            anyhow!("it was made for another version of Trilith and has to be built again")
+        })?;
+        loaded().insert(wasm.to_owned(), (written, length, component.clone()));
+        Ok(component)
     }
 
     /// Runs a widget until the returned [`Widget`] is dropped. Without a design

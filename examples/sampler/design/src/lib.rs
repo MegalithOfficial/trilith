@@ -112,6 +112,21 @@ fn draw(sample: Sample, place: &Place) -> Scene {
             .at(700., 320.)
             .repeat(1.6, |to| to.turn(1.)),
         )
+        .add(
+            icon(Icon::CLOUD_RAIN, 44.)
+                .style(Weight::Duotone)
+                .fill(gradient("#9ad8ff", "#5a8cff"))
+                .at(484., 278.),
+        )
+        .add(icon(Icon::HEART, 36.).style(Weight::Fill).fill("#ff6f91").at(544., 278.).sway(1.2, |to| to.scale(1.15)))
+        .add(
+            icon(Icon::GEAR_SIX, 40.)
+                .style(Weight::Thin)
+                .stroke(INK, 1.)
+                .drawn(1.)
+                .at(604., 278.)
+                .repeat(9., |to| to.turn(1.)),
+        )
         // Things to use.
         .add(button)
         .add(rect(230., 48.).radius(24.).fill(Color::from(INK).alpha(0.12)).at(210., 296.))

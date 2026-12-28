@@ -15,12 +15,20 @@ anyhow.workspace = true
 async-channel = "2"
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["wayland", "x11"] }
+kurbo = "0.13"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 notify = "8"
 serde.workspace = true
+serde_json.workspace = true
 toml.workspace = true
 toml_edit = "0.23"
 ttf-parser = "0.25"
+trilith-icons = { workspace = true, features = ["drawings"] }
 trilith-runtime.workspace = true
 unicode-segmentation = "1"
 zbus = "5"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+ureq = "3"
+
+[dev-dependencies]
+tempfile = "3"
