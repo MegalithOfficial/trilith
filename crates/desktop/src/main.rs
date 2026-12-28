@@ -1,22 +1,19 @@
 //! Puts widgets on the desktop.
 
-mod assets;
-mod build;
+mod arrange;
 mod config;
 mod desk;
 mod dev;
-mod draw;
-mod input;
-mod install;
-mod scene;
-mod style;
+mod packages;
 mod tile;
-mod wallpaper;
+mod ui;
 
 use anyhow::{Result, bail};
-use assets::Assets;
+use desk::remote;
 use gpui::QuitMode;
+use packages::install;
 use std::path::Path;
+use ui::assets::Assets;
 
 fn main() -> Result<()> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -27,9 +24,10 @@ fn main() -> Result<()> {
                 .iter()
                 .try_for_each(|folder| install::install(Path::new(folder)));
         }
+        ["arrange"] => return remote::send("arrange"),
         ["dev", ref rest @ ..] if !rest.is_empty() => return dev::run(rest),
         _ => bail!(
-            "usage:\n  trilith\n  trilith install <folder>…\n  trilith dev <folder> [--style <id>] \
+            "usage:\n  trilith\n  trilith arrange\n  trilith install <folder>…\n  trilith dev <folder> [--style <id>] \
              [--size 4x2]… [--set name=value]…"
         ),
     }

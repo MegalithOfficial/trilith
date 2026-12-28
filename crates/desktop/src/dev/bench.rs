@@ -1,290 +1,10 @@
-//! `trilith dev`: shows a widget, design or style in every size and brings it
-//! up to date whenever a file is saved.
+//! The window that shows the widget.
 
-use crate::{
-    assets::Assets,
-    build,
-    config::{self, Config},
-    desk::{self, Desk, place},
-    input,
-    scene::Files,
-    style::{Style, Surroundings},
-    tile::Tile,
-    wallpaper::{self, Palette},
-};
-use anyhow::{Context as _, Result, bail};
-use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Context, Entity, FocusHandle, FontWeight, KeyDownEvent,
-    QuitMode, SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions, div, img,
-    prelude::*, px, rgb, rgba, size,
-};
-use notify::{EventKind, RecursiveMode, Watcher};
-use std::{
-    collections::{BTreeMap, HashSet},
-    path::{Path, PathBuf},
-    process::Command,
-    sync::{Arc, mpsc},
-    time::{Duration, Instant},
-};
-use trilith_runtime::{
-    Design, DesignManifest, Event, Manifest, Package, Runtime, Setting, manifest::Size, web,
-};
+use super::*;
 
-const STYLES: [&str; 3] = ["glass", "blocks", "ink"];
+pub(super) const STYLES: [&str; 3] = ["glass", "blocks", "ink"];
 
-/// What to show and where it comes from.
-#[derive(Clone, Default)]
-struct Project {
-    /// Compiled and watched when it is source code, or else as installed.
-    widget: PathBuf,
-    design: Option<PathBuf>,
-    style: Option<PathBuf>,
-    style_id: String,
-    sizes: Vec<Size>,
-    set: Vec<(String, String)>,
-}
-
-fn is_source(folder: &Path) -> bool {
-    folder.join("Cargo.toml").exists()
-}
-
-impl Project {
-    fn parse(arguments: &[&str]) -> Result<Self> {
-        let mut project = Self {
-            style_id: "glass".into(),
-            ..Self::default()
-        };
-        let mut widget = None;
-        let mut arguments = arguments.iter();
-        while let Some(&argument) = arguments.next() {
-            let mut value = || {
-                arguments
-                    .next()
-                    .copied()
-                    .with_context(|| format!("{argument} needs a value"))
-            };
-            match argument {
-                "--style" => project.style_id = value()?.into(),
-                "--size" => {
-                    let size = Size::try_from(value()?.to_owned()).map_err(anyhow::Error::msg)?;
-                    project.sizes.push(size);
-                }
-                "--set" => {
-                    let (name, value) = value()?
-                        .split_once('=')
-                        .context("--set looks like --set name=value")?;
-                    project.set.push((name.into(), value.into()));
-                }
-                _ if argument.starts_with('-') => bail!("there is no option {argument}"),
-                _ => {
-                    let folder = Path::new(argument)
-                        .canonicalize()
-                        .with_context(|| format!("there is no folder {argument}"))?;
-                    if folder.join("widget.toml").exists() {
-                        widget = Some(folder);
-                    } else if folder.join("design.toml").exists() {
-                        project.design = Some(folder);
-                    } else if folder.join("style.toml").exists() {
-                        project.style = Some(folder);
-                    } else {
-                        bail!(
-                            "{argument} has no widget.toml, design.toml or style.toml, so it \
-                             isn't something Trilith can show"
-                        );
-                    }
-                }
-            }
-        }
-        project.widget = match (widget, &project.design) {
-            (Some(widget), _) => widget,
-            (None, Some(design)) => Self::widget_of(design)?,
-            (None, None) => {
-                bail!("a style needs a widget to show: trilith dev <style> <widget>")
-            }
-        };
-        Ok(project)
-    }
-
-    /// The widget a design draws: a folder around it, or an installed one.
-    fn widget_of(design: &Path) -> Result<PathBuf> {
-        let wanted = DesignManifest::read(&design.join("design.toml"))?.widget;
-        let around = design.ancestors().skip(1).find(|folder| {
-            let manifest = folder.join("widget.toml");
-            manifest.exists() && Manifest::read(&manifest).is_ok_and(|widget| widget.id == wanted)
-        });
-        if let Some(folder) = around {
-            return Ok(folder.into());
-        }
-        let installed = config::data().join("widgets").join(&wanted);
-        if installed.join("widget.toml").exists() {
-            return Ok(installed);
-        }
-        bail!(
-            "this design is for the widget {wanted}, which isn't installed; name its folder too: \
-             trilith dev <design> <widget>"
-        )
-    }
-}
-
-enum News {
-    Building,
-    Widget(Package, Duration),
-    Design(Design, Duration),
-    /// Fonts, pictures or the style changed.
-    Files,
-    Failed(String),
-}
-
-/// Compiles and watches, on a thread of its own.
-struct Workshop {
-    project: Project,
-    runtime: Arc<Runtime>,
-    news: async_channel::Sender<News>,
-    /// Files the last builds were made of.
-    widget_files: HashSet<PathBuf>,
-    design_files: HashSet<PathBuf>,
-}
-
-impl Workshop {
-    fn tell(&self, news: News) {
-        // Fails only when the window is gone, and the program with it.
-        let _ = self.news.send_blocking(news);
-    }
-
-    fn widget(&mut self) -> Result<()> {
-        let started = Instant::now();
-        let folder = self.project.widget.clone();
-        // First, so that a mistake in here shows even when nothing compiles.
-        let manifest = Manifest::read(&folder.join("widget.toml"))?;
-        let wasm = if is_source(&folder) {
-            let (wasm, files) = build::fast(&folder)?;
-            self.widget_files = files.into_iter().collect();
-            wasm
-        } else {
-            folder.join("widget.wasm")
-        };
-        let package = self.runtime.load(&wasm, manifest)?;
-        self.tell(News::Widget(package, started.elapsed()));
-        Ok(())
-    }
-
-    fn design(&mut self) -> Result<()> {
-        let Some(folder) = self.project.design.clone() else {
-            return Ok(());
-        };
-        let started = Instant::now();
-        let manifest = DesignManifest::read(&folder.join("design.toml"))?;
-        let (wasm, files) = build::fast(&folder)?;
-        self.design_files = files.into_iter().collect();
-        let design = self.runtime.load_design(&wasm, manifest)?;
-        self.tell(News::Design(design, started.elapsed()));
-        Ok(())
-    }
-
-    fn try_to(&mut self, work: fn(&mut Self) -> Result<()>) -> bool {
-        self.tell(News::Building);
-        match work(self) {
-            Ok(()) => true,
-            Err(problem) => {
-                let problem = format!("{problem:#}");
-                eprintln!("{problem}\n");
-                self.tell(News::Failed(problem));
-                false
-            }
-        }
-    }
-
-    /// Whether a change to `path` means building `folder` again.
-    fn concerns(path: &Path, folder: &Path, files: &HashSet<PathBuf>) -> bool {
-        files.contains(path)
-            || path.starts_with(folder.join("src"))
-            || ["Cargo.toml", "widget.toml", "design.toml"]
-                .iter()
-                .any(|name| path == folder.join(name))
-    }
-
-    fn run(mut self) -> Result<()> {
-        let (send, changes) = mpsc::channel();
-        let mut watcher =
-            notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                if let Ok(event) = event
-                    && !matches!(event.kind, EventKind::Access(_))
-                {
-                    let _ = send.send(event.paths);
-                }
-            })?;
-        let mut watched = HashSet::new();
-        let mut built = [false, false];
-        let (mut widget, mut design, mut files) = (true, true, false);
-        loop {
-            // First, so that it can't hide a problem with a build.
-            if files {
-                self.tell(News::Files);
-            }
-            if widget {
-                built[0] = self.try_to(Self::widget);
-            }
-            // One problem at a time: the widget's stays on screen.
-            if design && built[0] {
-                built[1] = self.project.design.is_none() || self.try_to(Self::design);
-            }
-
-            // Shared code can be anywhere, so look at what was really used.
-            // Folders rather than files: editors save by replacing the file.
-            let mut folders: Vec<PathBuf> = self
-                .widget_files
-                .iter()
-                .chain(&self.design_files)
-                .filter_map(|file| Some(file.parent()?.to_owned()))
-                .collect();
-            for folder in [Some(&self.project.widget), self.project.design.as_ref()]
-                .into_iter()
-                .chain([self.project.style.as_ref()])
-                .flatten()
-            {
-                folders.push(folder.clone());
-                folders.extend(["src", "fonts", "images"].map(|name| folder.join(name)));
-            }
-            for folder in folders {
-                if folder.is_dir() && !watched.contains(&folder) {
-                    watcher.watch(&folder, RecursiveMode::NonRecursive)?;
-                    watched.insert(folder);
-                }
-            }
-
-            (widget, design, files) = (false, false, false);
-            while !(widget || design || files) {
-                let mut paths = changes.recv()?;
-                // Saving makes several changes in a row.
-                while let Ok(more) = changes.recv_timeout(Duration::from_millis(30)) {
-                    paths.extend(more);
-                }
-                for path in &paths {
-                    let project = &self.project;
-                    widget |= is_source(&project.widget)
-                        && Self::concerns(path, &project.widget, &self.widget_files);
-                    if let Some(folder) = &project.design {
-                        design |= Self::concerns(path, folder, &self.design_files);
-                    }
-                    files |=
-                        [&project.design, &project.style]
-                            .into_iter()
-                            .flatten()
-                            .any(|folder| {
-                                path.starts_with(folder.join("fonts"))
-                                    || path.starts_with(folder.join("images"))
-                                    || *path == folder.join("style.toml")
-                            });
-                }
-            }
-            // What failed is tried again, so its problem stays until it's gone.
-            widget |= !built[0];
-            design |= !built[1];
-        }
-    }
-}
-
-enum Status {
+pub(super) enum Status {
     Building,
     Ready(String),
     Failed(SharedString),
@@ -293,24 +13,24 @@ enum Status {
 }
 
 /// The window with one tile for every size.
-struct Bench {
-    project: Project,
-    runtime: Arc<Runtime>,
-    package: Option<Package>,
-    design: Option<Design>,
-    tiles: Vec<(Size, Entity<Tile>)>,
-    status: Status,
-    slow: bool,
-    palette: Palette,
-    dark: bool,
-    wallpaper: Option<PathBuf>,
-    focus: FocusHandle,
+pub(super) struct Bench {
+    pub(super) project: Project,
+    pub(super) runtime: Arc<Runtime>,
+    pub(super) package: Option<Package>,
+    pub(super) design: Option<Design>,
+    pub(super) tiles: Vec<(Size, Entity<Tile>)>,
+    pub(super) status: Status,
+    pub(super) slow: bool,
+    pub(super) palette: Palette,
+    pub(super) dark: bool,
+    pub(super) wallpaper: Option<PathBuf>,
+    pub(super) focus: FocusHandle,
     /// Compiler messages only line up in one of these.
-    mono: SharedString,
+    pub(super) mono: SharedString,
 }
 
 /// The system's font for code.
-fn mono() -> Option<String> {
+pub(super) fn mono() -> Option<String> {
     let found = Command::new("fc-match")
         .args(["-f", "%{family[0]}", "monospace"])
         .output()
@@ -369,7 +89,7 @@ impl Bench {
         }
     }
 
-    fn news(&mut self, news: News, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn news(&mut self, news: News, window: &mut Window, cx: &mut Context<Self>) {
         let result = match news {
             News::Building => {
                 self.status = Status::Building;
@@ -477,8 +197,7 @@ impl Bench {
             };
             let (files, style, speed) = (self.files(cx)?, style.clone(), self.speed());
             let tile = cx.new(|cx| {
-                let mut tile = Tile::new(widget, size, style, around, files, cx);
-                tile.alone = false;
+                let tile = Tile::new(widget, size, style, around, files, cx);
                 tile.stage.update(cx, |stage, _| stage.speed = speed);
                 tile
             });
@@ -704,106 +423,8 @@ impl Render for Bench {
     }
 }
 
-fn open(project: Project, cx: &mut App) -> Result<()> {
-    input::bind_keys(cx);
-    // The window's own font comes with this style.
-    Style::load("glass", cx)?;
-    let state = config::state().join("dev");
-    let (runtime, mut events) = Runtime::new(&state, web::secrets())?;
-    let runtime = Arc::new(runtime);
-    // An empty desktop: this never touches the real one's settings.
-    let config = Config {
-        widgets: Vec::new(),
-        ..Config::default()
-    };
-    cx.set_global(Desk {
-        runtime: runtime.clone(),
-        config,
-    });
-
-    let (send, news) = async_channel::unbounded();
-    let workshop = Workshop {
-        project: project.clone(),
-        runtime: runtime.clone(),
-        news: send,
-        widget_files: HashSet::new(),
-        design_files: HashSet::new(),
-    };
-    std::thread::Builder::new()
-        .name("workshop".into())
-        .spawn(move || {
-            if let Err(problem) = workshop.run() {
-                eprintln!("trilith: files aren't watched any more: {problem:#}");
-            }
-        })?;
-
-    let shown = project.design.as_ref().unwrap_or(&project.widget);
-    let name = shown.file_name().unwrap_or_default().to_string_lossy();
-    let options = WindowOptions {
-        titlebar: Some(TitlebarOptions {
-            title: Some(format!("{name} in development").into()),
-            ..Default::default()
-        }),
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(1120.), px(760.)),
-            cx,
-        ))),
-        app_id: Some("dev.megalith.Trilith.Dev".into()),
-        ..Default::default()
-    };
-    let opened = cx.open_window(options, move |window, cx| {
-        let picture = desk::wallpaper(cx);
-        let bench = cx.new(|cx| Bench {
-            project,
-            runtime,
-            package: None,
-            design: None,
-            tiles: Vec::new(),
-            status: Status::Building,
-            slow: false,
-            palette: picture
-                .as_ref()
-                .map(|picture| picture.palette())
-                .unwrap_or_default(),
-            dark: picture.is_none_or(|picture| picture.is_dark(0., 0., 1., 1.)),
-            wallpaper: wallpaper::current().map(|(path, _)| path),
-            focus: cx.focus_handle(),
-            mono: mono().unwrap_or_else(|| "DejaVu Sans Mono".into()).into(),
-        });
-        bench.read(cx).focus.clone().focus(window, cx);
-        bench
-    });
-    cx.spawn(async move |cx| {
-        let window = match opened.await {
-            Ok(window) => window,
-            Err(problem) => {
-                eprintln!("trilith: couldn't open a window: {problem:#}");
-                cx.update(|cx| cx.quit());
-                return;
-            }
-        };
-        cx.spawn(async move |cx| {
-            while let Some((instance, event)) = events.recv().await {
-                let _ = window.update(cx, |bench, _, cx| answer(bench, &instance, event, cx));
-            }
-        })
-        .detach();
-        while let Ok(news) = news.recv().await {
-            if window
-                .update(cx, |bench, window, cx| bench.news(news, window, cx))
-                .is_err()
-            {
-                return;
-            }
-        }
-    })
-    .detach();
-    Ok(())
-}
-
 /// Each size is an instance of its own, named after it.
-fn answer(bench: &mut Bench, size: &str, event: Event, cx: &mut Context<Bench>) {
+pub(super) fn answer(bench: &mut Bench, size: &str, event: Event, cx: &mut Context<Bench>) {
     use trilith_runtime::Level;
     match event {
         Event::Log(level, text) => {
@@ -822,18 +443,4 @@ fn answer(bench: &mut Bench, size: &str, event: Event, cx: &mut Context<Bench>) 
         Event::Notify { title, body } => println!("{size}: notification: {title}: {body}"),
         Event::Set(name, value) => println!("{size}: set {name} to {value:?}"),
     }
-}
-
-pub fn run(arguments: &[&str]) -> Result<()> {
-    let project = Project::parse(arguments)?;
-    gpui_platform::application()
-        .with_assets(Assets)
-        .with_quit_mode(QuitMode::LastWindowClosed)
-        .run(|cx| {
-            if let Err(problem) = open(project, cx) {
-                eprintln!("trilith: {problem:#}");
-                cx.quit();
-            }
-        });
-    Ok(())
 }

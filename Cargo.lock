@@ -5877,6 +5877,7 @@ dependencies = [
  "trilith-runtime",
  "ttf-parser",
  "unicode-segmentation",
+ "zbus 5.19.1",
 ]
 
 [[package]]

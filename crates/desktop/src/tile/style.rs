@@ -1,7 +1,7 @@
 //! A style is a folder: colours, type, spacing, shapes and motion in a file, and
 //! the fonts it needs. It says how parts look and knows nothing about any widget.
 
-use crate::wallpaper::Swatch;
+use crate::desk::wallpaper::Swatch;
 use anyhow::{Context, Result, anyhow};
 use gpui::{App, FontWeight, Hsla, Rgba, SpringConfig, black, white};
 use serde::Deserialize;
@@ -18,8 +18,8 @@ macro_rules! built_in {
     ($id:literal, $($font:literal),*) => {
         BuiltIn {
             id: $id,
-            text: include_str!(concat!("../../../styles/", $id, "/style.toml")),
-            fonts: &[$(include_bytes!(concat!("../../../styles/", $id, "/fonts/", $font))),*],
+            text: include_str!(concat!("../../../../styles/", $id, "/style.toml")),
+            fonts: &[$(include_bytes!(concat!("../../../../styles/", $id, "/fonts/", $font))),*],
         }
     };
 }
@@ -198,6 +198,20 @@ impl Motion {
     }
 }
 
+/// The ids and names of the styles that come with Trilith.
+pub fn built_in() -> impl Iterator<Item = (&'static str, String)> {
+    BUILT_IN.iter().map(|style| {
+        let name = toml::from_str::<Style>(style.text).map(|style| style.name);
+        (style.id, name.unwrap_or_else(|_| style.id.into()))
+    })
+}
+
+/// What the style in `folder` is called, if it is one that works.
+pub fn name(folder: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(folder.join("style.toml")).ok()?;
+    Some(toml::from_str::<Style>(&text).ok()?.name)
+}
+
 impl Style {
     /// Finds a style by its id. People's own styles win over the built-in ones,
     /// so those can be changed.
@@ -256,6 +270,37 @@ impl Style {
             &texts.quiet,
         ];
         std::iter::once(&self.font).chain(types.into_iter().filter_map(|kind| kind.font.as_ref()))
+    }
+
+    /// The same look for a picture of another size.
+    pub fn scaled(&self, scale: f32) -> Self {
+        let mut style = self.clone();
+        let (tile, text, item) = (&mut style.tile, &mut style.text, &mut style.item);
+        for length in [
+            &mut tile.radius,
+            &mut tile.padding,
+            &mut tile.gap,
+            &mut tile.tight,
+            &mut item.height,
+            &mut item.radius,
+            &mut item.gap,
+        ] {
+            *length *= scale;
+        }
+        for kind in [
+            &mut text.hero,
+            &mut text.title,
+            &mut text.body,
+            &mut text.label,
+            &mut text.quiet,
+        ] {
+            // Below 4 it is a multiple already.
+            if kind.line >= 4. {
+                kind.line /= kind.size;
+            }
+            kind.size *= scale;
+        }
+        style
     }
 
     pub fn text(&self, role: Role) -> &Type {

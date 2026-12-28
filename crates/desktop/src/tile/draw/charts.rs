@@ -1,0 +1,274 @@
+//! Amounts, charts, months and drawings.
+
+use super::*;
+
+impl Draw<'_> {
+    pub(super) fn bar(&mut self, level: f32, fill: Hsla) -> AnyElement {
+        let inner = div().h_full().rounded_full().bg(fill);
+        let track = self.track();
+        div()
+            .h(self.px(8.))
+            .w_full()
+            .flex_none()
+            .rounded_full()
+            .overflow_hidden()
+            .bg(track)
+            .child(self.animate(level, inner, |bar, level| bar.w(relative(level))))
+            .into_any_element()
+    }
+
+    /// A row of blocks that stand up as far as the level goes.
+    pub(super) fn pixels(&mut self, level: f32, width: f32) -> AnyElement {
+        let ink = self.ink();
+        let count = ((width / self.scale + 4.) / 14.).floor().max(1.) as usize;
+        let row = div()
+            .flex()
+            .flex_none()
+            .items_end()
+            .gap(self.px(4.))
+            .h(self.px(20.));
+        let scale = self.scale;
+        self.animate(level, row, move |row, level| {
+            let lit = level * count as f32;
+            row.children((0..count).map(|index| {
+                let part = (lit - index as f32).clamp(0., 1.);
+                // Whole pixels only: they are blocks, not a curve.
+                let height = 4. + (part * 4.).round() * 4.;
+                div().w(px(10. * scale)).h(px(height * scale)).bg(ink)
+            }))
+        })
+    }
+
+    pub(super) fn chart(&mut self, chart: &Chart) -> AnyElement {
+        let highest = chart
+            .values
+            .iter()
+            .copied()
+            .fold(0f32, f32::max)
+            .max(f32::EPSILON);
+        let (fill, ink) = (self.fill(Tone::Plain), self.ink());
+        let scale = self.scale;
+        let plot = match chart.kind {
+            ChartKind::Bars => {
+                let bars: Vec<_> = chart
+                    .values
+                    .iter()
+                    .enumerate()
+                    .map(|(index, value)| {
+                        let marked = chart.marked == Some(index as u32);
+                        let bar = div()
+                            .w_full()
+                            .min_h(self.px(2.))
+                            .rounded(px(self.style.item.radius.min(6. * self.scale)))
+                            .bg(if marked { ink } else { fill });
+                        div()
+                            .flex_1()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .justify_end()
+                            .child(self.animate((value / highest).max(0.), bar, |bar, level| {
+                                bar.h(relative(level))
+                            }))
+                    })
+                    .collect();
+                div()
+                    .flex()
+                    .gap(self.px(3.))
+                    .flex_1()
+                    .min_h_0()
+                    .children(bars)
+                    .into_any_element()
+            }
+            ChartKind::Line => {
+                let values: Vec<_> = chart.values.iter().map(|value| value / highest).collect();
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, _| line(&values, bounds, scale, ink, fill, window),
+                )
+                .flex_1()
+                .w_full()
+                .into_any_element()
+            }
+        };
+        let labels = (!chart.labels.is_empty()).then(|| {
+            self.typed(div(), self.style.text(Role::Quiet))
+                .flex()
+                .justify_between()
+                .text_color(self.quiet())
+                .children(chart.labels.iter().cloned())
+        });
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .gap(self.px(6.))
+            .child(plot)
+            .children(labels)
+            .into_any_element()
+    }
+
+    pub(super) fn month(&mut self, month: &Month) -> AnyElement {
+        let boxed = self.style.item.level == Gauge::Fill;
+        let radius = px(self.style.item.radius);
+        let (ink, quiet, accent, on_accent) =
+            (self.ink(), self.quiet(), self.accent(), self.on_accent());
+        let past = self.fill(Tone::Plain);
+        let kind = self.style.text(Role::Body);
+        let cell = || div().flex_1().flex().items_center().justify_center();
+        let week = |cells: Vec<gpui::Div>| div().flex().flex_1().children(cells);
+        let days = ["M", "T", "W", "T", "F", "S", "S"];
+        let head = week(
+            days.iter()
+                .map(|day| cell().text_size(self.px(12.)).text_color(quiet).child(*day))
+                .collect(),
+        );
+        let weeks = (i32::from(month.offset) + i32::from(month.days) + 6) / 7;
+        let rows = (0..weeks).map(|row| {
+            week(
+                (0..7)
+                    .map(|column| {
+                        let day = row * 7 + column - i32::from(month.offset) + 1;
+                        if day < 1 || day > i32::from(month.days) {
+                            return cell();
+                        }
+                        let text = cell().child(day.to_string());
+                        if day == i32::from(month.today) {
+                            return text
+                                .bg(accent)
+                                .text_color(on_accent)
+                                .rounded(radius)
+                                .font_weight(FontWeight::SEMIBOLD);
+                        }
+                        if day > i32::from(month.today) {
+                            return text.text_color(ink);
+                        }
+                        if !boxed {
+                            return text.text_color(ink.alpha(0.66));
+                        }
+                        // Days that are over read as filled bars.
+                        let text = text.bg(past);
+                        let text = if column == 0 || day == 1 {
+                            text.rounded_l(radius)
+                        } else {
+                            text
+                        };
+                        if column == 6 {
+                            text.rounded_r(radius)
+                        } else {
+                            text
+                        }
+                    })
+                    .collect(),
+            )
+        });
+        self.typed(div(), kind)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .gap(self.px(3.))
+            .child(head)
+            .children(rows)
+            .into_any_element()
+    }
+
+    pub(super) fn heat(&self, weeks: &[Vec<u8>]) -> AnyElement {
+        let ink = self.ink();
+        let radius = px(self.style.item.radius.min(3. * self.scale));
+        div()
+            .flex()
+            .flex_1()
+            .w_full()
+            .gap(self.px(3.))
+            .children(weeks.iter().map(|week| {
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .gap(self.px(3.))
+                    .children(week.iter().map(|&day| {
+                        let strength = [0.09, 0.26, 0.46, 0.7, 1.][usize::from(day.min(4))];
+                        div()
+                            .h(self.px(11.))
+                            .rounded(radius)
+                            .bg(ink.alpha(strength))
+                    }))
+            }))
+            .into_any_element()
+    }
+
+    pub(super) fn drawing(&self, drawing: &Drawing) -> AnyElement {
+        let ground = match self.style.tile.back {
+            Some(back) => back.on(&self.around),
+            None => gpui::transparent_black(),
+        };
+        let shapes: Vec<_> = drawing
+            .shapes
+            .iter()
+            .map(|shape| {
+                let color = match shape.paint {
+                    Paint::Ink => self.ink(),
+                    Paint::Quiet => self.quiet(),
+                    Paint::Accent => self.accent(),
+                    Paint::Warning => self.fill(Tone::Warning),
+                    Paint::Ground => ground,
+                };
+                (shape.form.clone(), shape.outline, color)
+            })
+            .collect();
+        let (width, height) = (drawing.width, drawing.height);
+        canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                let scale = (w / width).min(h / height);
+                let left = bounds.origin.x + px((w - width * scale) / 2.);
+                let top = bounds.origin.y + px((h - height * scale) / 2.);
+                let place = |x: f32, y: f32| point(left + px(x * scale), top + px(y * scale));
+                for (form, outline, color) in shapes {
+                    let mut path = match outline {
+                        Some(width) => PathBuilder::stroke(px(width * scale)),
+                        None => PathBuilder::fill(),
+                    };
+                    match form {
+                        Form::Box((at, w, h, radius)) if outline.is_none() => {
+                            let size = gpui::size(px(w * scale), px(h * scale));
+                            let bounds = Bounds::new(place(at.x, at.y), size);
+                            let quad = gpui::fill(bounds, color).corner_radii(px(radius * scale));
+                            window.paint_quad(quad);
+                            continue;
+                        }
+                        Form::Box((at, w, h, _)) => {
+                            path.move_to(place(at.x, at.y));
+                            path.line_to(place(at.x + w, at.y));
+                            path.line_to(place(at.x + w, at.y + h));
+                            path.line_to(place(at.x, at.y + h));
+                            path.close();
+                        }
+                        Form::Circle((at, radius)) => {
+                            circle(&mut path, place(at.x, at.y), radius * scale);
+                        }
+                        Form::Line(points) => {
+                            for (index, at) in points.iter().enumerate() {
+                                if index == 0 {
+                                    path.move_to(place(at.x, at.y));
+                                } else {
+                                    path.line_to(place(at.x, at.y));
+                                }
+                            }
+                        }
+                    }
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, color);
+                    }
+                }
+            },
+        )
+        .size_full()
+        .into_any_element()
+    }
+}

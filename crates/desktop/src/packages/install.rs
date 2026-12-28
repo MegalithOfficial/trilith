@@ -1,6 +1,6 @@
 //! `trilith install`.
 
-use crate::{build, config, style};
+use crate::{config, packages::build, tile::style};
 use anyhow::Result;
 use std::path::Path;
 use trilith_runtime::{DesignManifest, Manifest};

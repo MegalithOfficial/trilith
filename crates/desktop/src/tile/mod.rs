@@ -1,15 +1,23 @@
 //! Draws one widget, with its style or as its design wants.
 
+mod draw;
+pub mod scene;
+pub mod style;
+
 use crate::{
     config,
-    desk::Desk,
-    draw::Draw,
-    input::TextInput,
-    scene::{self, Files, Stage},
-    style::{Style, Surroundings},
+    desk::menu,
+    desk::{self, Desk},
+    tile::draw::Draw,
+    tile::scene::{Files, Stage},
+    tile::style::{Style, Surroundings},
+    ui::input::TextInput,
 };
-use gpui::{Context, Corners, Entity, Task, WindowBackgroundAppearance, div, prelude::*, px};
-use std::{rc::Rc, sync::Arc};
+use gpui::{
+    AnyElement, Context, Corners, Entity, MouseButton, Task, Window, WindowBackgroundAppearance,
+    div, prelude::*, px,
+};
+use std::{borrow::Cow, rc::Rc, sync::Arc};
 use trilith_runtime::{
     State, Widget,
     manifest::Size,
@@ -18,13 +26,16 @@ use trilith_runtime::{
 
 /// One widget on screen.
 pub struct Tile {
-    /// It has a window to itself, which it can blur and round off.
-    pub alone: bool,
+    /// What it is called on the desktop, where it has a window to itself that it
+    /// can blur and round off. None in `trilith dev`.
+    pub instance: Option<String>,
     pub widget: Widget,
     state: State,
-    size: Size,
+    pub size: Size,
     pub style: Style,
-    around: Surroundings,
+    pub around: Surroundings,
+    /// Below 1 for a smaller picture of it.
+    pub scale: f32,
     field: Option<Entity<TextInput>>,
     pub stage: Entity<Stage>,
     _watching: Task<()>,
@@ -40,13 +51,14 @@ impl Tile {
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
-            alone: true,
+            instance: None,
             _watching: Self::watch(&widget, cx),
             widget,
             state: State::Loading,
             size,
             style,
             around,
+            scale: 1.,
             field: None,
             stage: cx.new(|_| Stage::new(files)),
         }
@@ -107,13 +119,35 @@ impl Tile {
 
 impl Render for Tile {
     fn render(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // While the desktop is being arranged it shares a window with others.
+        let alone = self.instance.clone().filter(|_| {
+            let root = window.root::<Tile>().flatten();
+            root.is_some_and(|root| root == cx.entity())
+        });
+        let content = self.content(alone.is_some(), window, cx);
+        let Some(instance) = alone else {
+            return content;
+        };
+        div()
+            .size_full()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| desk::close_menu(cx))
+            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                menu::open(&instance, event.position, window, cx);
+            })
+            .child(content)
+            .into_any_element()
+    }
+}
+
+impl Tile {
+    fn content(&mut self, alone: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let tree = match self.state.clone() {
             State::Loading => return div().into_any_element(),
             State::Showing(tree) => tree,
             State::Drawn(scene) => {
                 let this = cx.weak_entity();
                 let stage = self.stage.clone();
-                if self.alone {
+                if alone {
                     window.set_background_appearance(match scene.blur {
                         Some(_) => WindowBackgroundAppearance::Blurred,
                         None => WindowBackgroundAppearance::Transparent,
@@ -125,11 +159,11 @@ impl Render for Tile {
                 });
                 let runtime = cx.global::<Desk>().runtime.clone();
                 let picture = |id| runtime.pictures().get(id);
-                return Stage::draw(&stage, &scene, &tell, &picture, window, cx);
+                return Stage::draw(&stage, &scene, self.scale, &tell, &picture, window, cx);
             }
             State::Stopped(reason) => Arc::new(stopped(reason)),
         };
-        if self.alone {
+        if alone {
             // A design may have been here before.
             window.set_background_appearance(if self.style.tile.blur {
                 WindowBackgroundAppearance::Blurred
@@ -139,13 +173,18 @@ impl Render for Tile {
             window.set_client_corner_radii(Corners::all(px(self.style.tile.radius)));
         }
         let field = self.field(&tree, cx);
+        let style = match self.scale {
+            1. => Cow::Borrowed(&self.style),
+            scale => Cow::Owned(self.style.scaled(scale)),
+        };
         let this = cx.weak_entity();
         let desk = cx.global::<Desk>();
         Draw {
-            style: &self.style,
+            style: &style,
             around: self.around,
-            width: config::width(self.size),
-            height: config::height(self.size),
+            scale: self.scale,
+            width: config::width(self.size) * self.scale,
+            height: config::height(self.size) * self.scale,
             press: Rc::new(move |message, _, cx| {
                 let _ = this.update(cx, |this, _| this.widget.act(message, None));
             }),
@@ -155,6 +194,7 @@ impl Render for Tile {
             beside: 0.,
         }
         .tile(&tree, window)
+        .into_any_element()
     }
 }
 

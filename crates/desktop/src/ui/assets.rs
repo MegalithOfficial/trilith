@@ -6,7 +6,7 @@ use std::borrow::Cow;
 
 macro_rules! assets {
     ($($name:literal),* $(,)?) => {
-        [$(($name, include_bytes!(concat!("../assets/", $name)).as_slice())),*]
+        [$(($name, include_bytes!(concat!("../../assets/", $name)).as_slice())),*]
     };
 }
 
@@ -16,6 +16,10 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         Ok(assets![
             "icons/check.svg",
+            "icons/chevron-down.svg",
+            "icons/chevron-left.svg",
+            "icons/chevron-right.svg",
+            "icons/chevron-up.svg",
             "icons/dot-fill.svg",
             "icons/gear.svg",
             "icons/link-external.svg",

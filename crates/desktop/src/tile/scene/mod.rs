@@ -1,0 +1,562 @@
+//! Draws what a design asked for, and moves it. The design says where things
+//! are; the frames in between are made here.
+
+mod files;
+mod motion;
+mod paint;
+mod path;
+mod text;
+
+use crate::ui::input::TextInput;
+use gpui::{
+    AnyElement, App, Background, Bounds, BoxShadow, Corners, Entity, FillRule, FontFallbacks,
+    FontStyle, FontWeight, Hsla, Image as Encoded, ImageFormat, LineCap, LineJoin, PathBuilder,
+    PathStyle, Pixels, Point, RenderImage, Rgba, ShapedLine, SharedString, SpringConfig,
+    SpringState, StrokeOptions, TextRun, Window, canvas, div, font, linear_color_stop,
+    linear_gradient, point, prelude::*, px, size, solid_background,
+};
+use motion::*;
+use paint::*;
+use path::*;
+use std::{
+    collections::HashMap,
+    f32::consts::TAU,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+    time::Instant,
+};
+use text::*;
+use trilith_runtime::scene::{
+    self as wire, Across, Along, Block, Cap, Content, Fit, ImageSource, Layer, Motion, Overflow,
+    Paint, Pose, Scene, Spread, Step, Stroke, Text,
+};
+
+pub use files::Files;
+
+/// Sends a message, with what was typed if there was a field.
+pub type Tell = Rc<dyn Fn(&[u8], Option<&str>, &mut App)>;
+
+/// What one design has on screen.
+pub struct Stage {
+    files: Rc<Files>,
+    moving: HashMap<String, Moving>,
+    last: Option<Instant>,
+    /// Seconds of movement so far. It stands still while nothing moves.
+    clock: f64,
+    /// Below 1 is slow motion.
+    pub speed: f32,
+    hovered: Option<String>,
+    held: Option<String>,
+    images: HashMap<String, Option<Arc<RenderImage>>>,
+    /// Gradients GPUI can't draw, as pictures, and whether they are in use.
+    gradients: HashMap<u64, (Arc<RenderImage>, bool)>,
+    fields: HashMap<String, Entity<TextInput>>,
+}
+
+impl Stage {
+    pub fn new(files: Files) -> Self {
+        Self {
+            files: files.into(),
+            moving: HashMap::new(),
+            last: None,
+            clock: 0.,
+            speed: 1.,
+            hovered: None,
+            held: None,
+            images: HashMap::new(),
+            gradients: HashMap::new(),
+            fields: HashMap::new(),
+        }
+    }
+
+    /// Shows changed fonts and pictures. Everything stays where it is.
+    pub fn set_files(&mut self, files: Files) {
+        self.files = files.into();
+        self.images.clear();
+    }
+
+    /// Lets everything appear again.
+    pub fn replay(&mut self) {
+        self.moving.clear();
+        self.last = None;
+        self.clock = 0.;
+    }
+
+    /// Layers without a name go by their number.
+    fn keys(scene: &Scene) -> Vec<String> {
+        let mut seen = HashMap::new();
+        scene
+            .layers
+            .iter()
+            .enumerate()
+            .map(|(index, layer)| match layer.name.as_str() {
+                "" => format!("#{index}"),
+                // Two of the same name would fight over their place.
+                name => match seen.insert(name, index) {
+                    None => name.to_owned(),
+                    Some(_) => format!("{name}#{index}"),
+                },
+            })
+            .collect()
+    }
+
+    /// Moves everything on by the time that has passed. Returns where the
+    /// layers are and whether another frame is needed.
+    fn advance(
+        &mut self,
+        scene: &Scene,
+        keys: &[String],
+        scale: f32,
+        now: Instant,
+    ) -> (Vec<Placed>, bool) {
+        // After a pause the first frame starts where the last one ended.
+        let seconds = self
+            .last
+            .map_or(0., |last| (now - last).as_secs_f32().min(1. / 30.))
+            * self.speed;
+        self.clock += f64::from(seconds);
+        let clock = self.clock;
+        let start = Placed {
+            scale,
+            ..Placed::START
+        };
+        let mut busy = false;
+        let mut placed: Vec<Placed> = Vec::with_capacity(scene.layers.len());
+        for (layer, key) in scene.layers.iter().zip(keys) {
+            let motion = layer.motion.unwrap_or(Motion {
+                stiffness: 170.,
+                damping: 26.,
+                delay: 0,
+            });
+            let target = match (&layer.held, &layer.hover) {
+                (Some(held), _) if self.held.as_ref() == Some(key) => held,
+                (_, Some(hover)) if self.hovered.as_ref() == Some(key) => hover,
+                _ => &layer.pose,
+            };
+            let target = numbers(target, layer);
+            let moving = self.moving.entry(key.clone()).or_insert_with(|| {
+                let from = layer.enter.as_ref().unwrap_or(&layer.pose);
+                Moving::at(numbers(from, layer), clock)
+            });
+            if clock - moving.began < f64::from(motion.delay) / 1000. {
+                busy = true;
+            } else {
+                busy |= moving.step(target, motion, seconds);
+            }
+            let mut values = moving.values.map(|value| value.position);
+            if let Some(cycle) = &layer.cycle {
+                busy = true;
+                let time = clock / f64::from(cycle.seconds) + f64::from(cycle.phase);
+                let mut part = time.fract() as f32;
+                if cycle.back {
+                    part = 1. - (2. * part - 1.).abs();
+                }
+                if cycle.smooth {
+                    part = part * part * (3. - 2. * part);
+                }
+                // On top of wherever the spring has it.
+                let (from, to) = (numbers(&layer.pose, layer), numbers(&cycle.to, layer));
+                for (index, value) in values.iter_mut().enumerate() {
+                    *value += (to[index] - from[index]) * part;
+                }
+            }
+            let parent = layer.parent.map_or(start, |parent| placed[parent as usize]);
+            let mut place = parent.inside(values);
+            if let Some(clip) = &layer.clip {
+                let clip = place.bounds(clip);
+                place.clip = Some(place.clip.map_or(clip, |outer| outer.intersect(&clip)));
+            }
+            placed.push(place);
+        }
+        self.moving.retain(|key, _| keys.contains(key));
+        self.last = busy.then_some(now);
+        (placed, busy)
+    }
+
+    pub fn draw(
+        this: &Entity<Self>,
+        scene: &Arc<Scene>,
+        scale: f32,
+        tell: &Tell,
+        picture: &dyn Fn(u64) -> Option<Arc<Vec<u8>>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let keys = Self::keys(scene);
+        let (placed, busy) = this.update(cx, |stage, _| {
+            stage.advance(scene, &keys, scale, Instant::now())
+        });
+        if busy {
+            window.request_animation_frame();
+        }
+        let files = this.read(cx).files.clone();
+        let mut tile = div().relative().size_full();
+        for (index, (layer, place)) in scene.layers.iter().zip(&placed).enumerate() {
+            if place.opacity < 0.002 {
+                continue;
+            }
+            let prepared = this.update(cx, |stage, cx| stage.prepare(layer, picture, window, cx));
+            let (scene, place, files) = (scene.clone(), *place, files.clone());
+            tile = tile.child(
+                div().absolute().inset_0().opacity(place.opacity).child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, (), window, cx| {
+                            let mut place = place;
+                            place.x += f32::from(bounds.origin.x);
+                            place.y += f32::from(bounds.origin.y);
+                            let clip = place.clip.map(|clip| gpui::ContentMask {
+                                bounds: Bounds::new(clip.origin + bounds.origin, clip.size),
+                            });
+                            window.with_content_mask(clip, |window| {
+                                paint(&scene.layers[index], &place, &prepared, &files, window, cx);
+                            });
+                        },
+                    )
+                    .size_full(),
+                ),
+            );
+        }
+        // On top of all drawing, in the same order, so the front one wins.
+        for (index, layer) in scene.layers.iter().enumerate() {
+            if let Content::Field(field) = &layer.content {
+                let input = Self::field(this, &keys[index], field, tell, cx);
+                let bounds = placed[index].bounds(&field.block);
+                tile = tile.child(
+                    at(div(), bounds)
+                        .flex()
+                        .items_center()
+                        .text_size(px(field.size * placed[index].scale))
+                        .text_color(color(field.color))
+                        .when(!field.family.is_empty(), |field_| {
+                            field_.font_family(field.family.clone())
+                        })
+                        .child(input),
+                );
+            }
+            if layer.press.is_none() && layer.hover.is_none() && layer.held.is_none() {
+                continue;
+            }
+            let Some(bounds) = reach(scene, &placed, index, window) else {
+                continue;
+            };
+            tile = tile.child(Self::pointer(
+                this,
+                index,
+                &keys[index],
+                layer,
+                bounds,
+                tell,
+            ));
+        }
+        this.update(cx, |stage, cx| stage.clean(&keys, window, cx));
+        tile.into_any_element()
+    }
+
+    /// The part of the tile where a layer reacts to the pointer.
+    fn pointer(
+        this: &Entity<Self>,
+        index: usize,
+        key: &str,
+        layer: &Layer,
+        bounds: Bounds<Pixels>,
+        tell: &Tell,
+    ) -> AnyElement {
+        let change = |held: bool, on: bool| {
+            let (this, key) = (this.clone(), key.to_owned());
+            move |window: &mut Window, cx: &mut App| {
+                this.update(cx, |stage, _| {
+                    let slot = if held {
+                        &mut stage.held
+                    } else {
+                        &mut stage.hovered
+                    };
+                    if on {
+                        *slot = Some(key.clone());
+                    } else if slot.as_ref() == Some(&key) {
+                        *slot = None;
+                    }
+                });
+                window.refresh();
+            }
+        };
+        let (enter, leave) = (change(false, true), change(false, false));
+        let (down, up, out) = (change(true, true), change(true, false), change(true, false));
+        let mut area = at(div(), bounds)
+            .id(("layer", index))
+            .on_hover(move |on, window, cx| {
+                if *on {
+                    enter(window, cx)
+                } else {
+                    leave(window, cx)
+                }
+            })
+            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                down(window, cx)
+            })
+            .on_mouse_up(gpui::MouseButton::Left, move |_, window, cx| up(window, cx))
+            .on_mouse_up_out(gpui::MouseButton::Left, move |_, window, cx| {
+                out(window, cx)
+            });
+        if !layer.label.is_empty() {
+            area = area.aria_label(layer.label.clone());
+        }
+        if let Some(message) = layer.press.clone() {
+            let tell = tell.clone();
+            area = area
+                .cursor_pointer()
+                .on_click(move |_, _, cx| tell(&message, None, cx));
+        }
+        area.into_any_element()
+    }
+
+    /// Fields outlive the scenes they are in, or typing would stop at every
+    /// new one.
+    fn field(
+        this: &Entity<Self>,
+        key: &str,
+        field: &wire::Field,
+        tell: &Tell,
+        cx: &mut App,
+    ) -> Entity<TextInput> {
+        let known = this.read(cx).fields.get(key).cloned();
+        let input = known.unwrap_or_else(|| {
+            let input = cx.new(TextInput::new);
+            this.update(cx, |stage, _| {
+                stage.fields.insert(key.to_owned(), input.clone())
+            });
+            input
+        });
+        let (tell, submit) = (tell.clone(), field.submit.clone());
+        input.update(cx, |input, _| {
+            input.placeholder = field.placeholder.clone().into();
+            input.on_submit = Some(Rc::new(move |text, cx| tell(&submit, Some(&text), cx)));
+        });
+        input
+    }
+
+    /// Finds the pictures a layer needs.
+    fn prepare(
+        &mut self,
+        layer: &Layer,
+        picture: &dyn Fn(u64) -> Option<Arc<Vec<u8>>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Arc<RenderImage>> {
+        let block = match &layer.content {
+            Content::Image(image) => {
+                let key = match &image.source {
+                    ImageSource::File(name) => format!("file {name}"),
+                    ImageSource::Picture(number) => format!("picture {number}"),
+                };
+                if let Some(known) = self.images.get(&key) {
+                    return known.clone();
+                }
+                let loaded = match &image.source {
+                    ImageSource::File(name) => self.file(name),
+                    ImageSource::Picture(number) => {
+                        picture(*number).and_then(|bytes| encoded("", bytes.to_vec()))
+                    }
+                }
+                .and_then(|image| image.to_image_data(cx.svg_renderer()).ok());
+                if loaded.is_none() {
+                    eprintln!("trilith: couldn't show the {key} in a design");
+                }
+                self.images.insert(key, loaded.clone());
+                return loaded;
+            }
+            Content::Block(block) => block,
+            _ => return None,
+        };
+        let Some(Paint::Gradient(gradient)) = &layer.fill else {
+            return None;
+        };
+        if gradient.spread == Spread::Linear && gradient.stops.len() <= 2 {
+            return None;
+        }
+        let scale = window.scale_factor();
+        // Colours change slowly, so half the pixels are plenty for large ones.
+        let pixels = |length: f32| ((length * scale) as u32).clamp(1, 384);
+        let (width, height) = (pixels(block.width), pixels(block.height));
+        let key = {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut hasher = DefaultHasher::new();
+            (
+                width,
+                height,
+                gradient.spread as u8,
+                gradient.turn.to_bits(),
+            )
+                .hash(&mut hasher);
+            for stop in &gradient.stops {
+                (stop.at.to_bits(), stop.color).hash(&mut hasher);
+            }
+            hasher.finish()
+        };
+        let (image, used) = self
+            .gradients
+            .entry(key)
+            .or_insert_with(|| (Arc::new(raster(gradient, width, height)), true));
+        *used = true;
+        Some(image.clone())
+    }
+
+    fn file(&self, name: &str) -> Option<Encoded> {
+        // Only a plain name: the folder is all a design may show.
+        let path = Path::new(name);
+        if path.components().count() != 1 || path.file_name()? != name {
+            return None;
+        }
+        encoded(name, std::fs::read(self.files.images.join(name)).ok()?)
+    }
+
+    /// Lets go of what the last scene no longer shows.
+    fn clean(&mut self, keys: &[String], window: &mut Window, cx: &mut App) {
+        self.fields.retain(|key, _| keys.contains(key));
+        self.gradients.retain(|_, (image, used)| {
+            if !*used {
+                cx.drop_image(image.clone(), Some(window));
+            }
+            std::mem::take(used)
+        });
+        // Album covers come and go. Dropped ones are loaded again when needed.
+        if self.images.len() > 24 {
+            for image in self.images.drain().filter_map(|(_, image)| image) {
+                cx.drop_image(image, Some(window));
+            }
+        }
+    }
+}
+
+fn at(element: gpui::Div, bounds: Bounds<Pixels>) -> gpui::Div {
+    element
+        .absolute()
+        .left(bounds.origin.x)
+        .top(bounds.origin.y)
+        .w(bounds.size.width)
+        .h(bounds.size.height)
+}
+
+fn encoded(name: &str, bytes: Vec<u8>) -> Option<Encoded> {
+    let format = match bytes.get(..4)? {
+        [0x89, b'P', ..] => ImageFormat::Png,
+        [0xff, 0xd8, ..] => ImageFormat::Jpeg,
+        [b'R', b'I', b'F', b'F'] => ImageFormat::Webp,
+        _ if name.ends_with(".svg") => ImageFormat::Svg,
+        _ => return None,
+    };
+    Some(Encoded::from_bytes(format, bytes))
+}
+
+/// The box around a layer and everything in it, on the tile.
+fn reach(
+    scene: &Scene,
+    placed: &[Placed],
+    index: usize,
+    window: &mut Window,
+) -> Option<Bounds<Pixels>> {
+    let place = &placed[index];
+    let around = |points: &[(f32, f32)]| {
+        points
+            .iter()
+            .map(|&(x, y)| Bounds::new(place.point(x, y), size(px(0.), px(0.))))
+            .reduce(|a, b| a.union(&b))
+    };
+    let block = |block: &Block| {
+        let (right, bottom) = (block.left + block.width, block.top + block.height);
+        let (left, top) = (block.left, block.top);
+        around(&[(left, top), (right, top), (right, bottom), (left, bottom)])
+    };
+    let bounds = match &scene.layers[index].content {
+        Content::Group => scene
+            .layers
+            .iter()
+            .enumerate()
+            .skip(index + 1)
+            .filter(|(_, layer)| layer.parent == Some(index as u32))
+            .filter_map(|(child, _)| reach(scene, placed, child, window))
+            .reduce(|a, b| a.union(&b)),
+        Content::Block(shape) => block(shape),
+        Content::Image(image) => block(&image.block),
+        Content::Field(field) => block(&field.block),
+        Content::Path(steps) => {
+            let points: Vec<_> = steps
+                .iter()
+                .flat_map(|step| match step {
+                    Step::MoveTo(to) | Step::LineTo(to) => vec![(to.x, to.y)],
+                    Step::CurveTo((a, b, to)) => vec![(a.x, a.y), (b.x, b.y), (to.x, to.y)],
+                    Step::Close => Vec::new(),
+                })
+                .collect();
+            around(&points)
+        }
+        Content::Text(text) => {
+            let set = set(text, window);
+            let width = set.lines.iter().map(|line| line.width).fold(0., f32::max);
+            let left = match text.across {
+                Across::Start => 0.,
+                Across::Center => -width / 2.,
+                Across::End => -width,
+            };
+            let (top, bottom) = (set.first - set.size, set.last() + set.size * 0.25);
+            around(&[
+                (left, top),
+                (left + width, top),
+                (left + width, bottom),
+                (left, bottom),
+            ])
+        }
+    }?;
+    Some(place.clip.map_or(bounds, |clip| bounds.intersect(&clip)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn moving(turn: f32) -> Moving {
+        Moving::at([0., 0., turn, 1., 1., 1.], 0.)
+    }
+
+    #[test]
+    fn a_hand_never_goes_back_around() {
+        // From second 59 to second 0.
+        let mut hand = moving(59. / 60.);
+        let motion = Motion {
+            stiffness: 900.,
+            damping: 60.,
+            delay: 0,
+        };
+        let mut most = 0f32;
+        while hand.step([0., 0., 0., 1., 1., 1.], motion, 1. / 165.) {
+            most = most.max((hand.values[2].position - 1.).abs());
+        }
+        assert!(most < 0.02, "it went {most} turns away");
+        assert_eq!(hand.values[2].position, 1.);
+    }
+
+    #[test]
+    fn half_a_square_is_two_sides() {
+        let at = |x, y| wire::Point { x, y };
+        let square = [
+            Step::MoveTo(at(0., 0.)),
+            Step::LineTo(at(10., 0.)),
+            Step::LineTo(at(10., 10.)),
+            Step::LineTo(at(0., 10.)),
+            Step::Close,
+        ];
+        let half = start_of(&square, 0.5);
+        assert_eq!(half.len(), 1);
+        assert_eq!(half[0].last(), Some(&(10., 10.)));
+    }
+
+    #[test]
+    fn groups_carry_their_layers_along() {
+        let group = Placed::START.inside([100., 50., 0.25, 2., 0.5, 1.]);
+        let child = group.inside([10., 0., 0., 1., 0.5, 1.]);
+        // A quarter turn sends "right" down, twice as far.
+        assert!((child.x - 100.).abs() < 0.01 && (child.y - 70.).abs() < 0.01);
+        assert_eq!((child.scale, child.opacity), (2., 0.25));
+    }
+}

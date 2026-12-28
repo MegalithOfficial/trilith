@@ -15,7 +15,11 @@ trilith install widgets/* widgets/clock/designs/*
 trilith
 ```
 
-`~/.config/trilith/config.toml` says what is on the desktop:
+Right-click a widget and choose **Edit desktop**, or run `trilith arrange`, to
+add, move and resize widgets and pick their looks. Nothing moves otherwise.
+`trilith arrange` is a good one for a keyboard shortcut.
+
+All of it is in `~/.config/trilith/config.toml`, which you can edit too:
 
 ```toml
 style = "glass"        # or "blocks" or "ink"

@@ -18,7 +18,13 @@ design made for this widget draws a **scene** of its own.
 | `crates/sdk` | For writing widgets |
 | `crates/design` | For writing designs |
 | `crates/runtime` | Runs both in a sandbox and fetches data |
-| `crates/desktop` | The `trilith` program: windows, drawing, `install` and `dev` |
+| `crates/desktop` | The `trilith` program |
+| `…/src/desk` | The desktop: windows, places, the menu |
+| `…/src/arrange` | Moving, resizing, adding and choosing looks |
+| `…/src/tile` | Draws one widget, with a style (`draw`) or a design (`scene`) |
+| `…/src/packages` | What is installed, building and installing |
+| `…/src/dev` | `trilith dev` |
+| `…/src/ui` | What our own windows share |
 | `widgets/` | Our widgets, each with its designs in `designs/` |
 | `styles/` | Our styles |
 | `examples/` | Things to learn from |
@@ -49,6 +55,11 @@ goes by it, so two notes widgets have two sets of notes.
 | The design is missing, doesn't fit or fails | The widget's view |
 | The style is missing | The glass style |
 | The widget is missing or crashed four times | The reason |
+
+**Widgets only move while the desktop is arranged.** Then one window covers the
+screen and holds all of them, because a layer-shell window can't follow the
+pointer. They keep running, nothing is saved before Apply, and widgets that were
+taken away stay around until then, so Undo brings back their state too.
 
 **Sources are shared.** Ten widgets that show the processor's load cause one
 measurement, and it stops with the last of them.

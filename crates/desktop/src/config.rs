@@ -50,6 +50,21 @@ pub struct Slot {
     pub settings: BTreeMap<String, Value>,
 }
 
+impl Slot {
+    pub fn new(id: &str, (x, y): (i32, i32)) -> Self {
+        Self {
+            id: id.into(),
+            instance: String::new(),
+            x,
+            y,
+            size: None,
+            style: None,
+            design: None,
+            settings: BTreeMap::new(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Value {
@@ -81,14 +96,9 @@ impl From<Setting> for Value {
 impl Default for Config {
     fn default() -> Self {
         let slot = |id: &str, x, y, size: &str| Slot {
-            id: id.into(),
             instance: id.into(),
-            x,
-            y,
             size: Some(size.into()),
-            style: None,
-            design: None,
-            settings: BTreeMap::new(),
+            ..Slot::new(id, (x, y))
         };
         Self {
             style: "glass".into(),
@@ -130,7 +140,7 @@ pub fn data() -> PathBuf {
 }
 
 impl Config {
-    fn path() -> PathBuf {
+    pub fn path() -> PathBuf {
         dir("XDG_CONFIG_HOME", ".config").join("config.toml")
     }
 
@@ -150,12 +160,61 @@ impl Config {
         }
     }
 
+    /// Only touches what changed, so comments and the order of things stay.
     pub fn save(&self) -> Result<()> {
-        write(&toml::to_string_pretty(self)?)
+        let text = std::fs::read_to_string(Self::path()).unwrap_or_default();
+        write(&self.write_into(&text)?)
+    }
+
+    fn write_into(&self, text: &str) -> Result<String> {
+        let plain = toml::to_string_pretty(self)?;
+        let Ok(mut document) = text.parse::<toml_edit::DocumentMut>() else {
+            return Ok(plain);
+        };
+        let wanted: toml_edit::DocumentMut = plain.parse()?;
+        if document.get("style").and_then(|style| style.as_str()) != Some(&self.style) {
+            document["style"] = toml_edit::value(&self.style);
+        }
+        let old = match document.remove("widget") {
+            Some(toml_edit::Item::ArrayOfTables(old)) => old,
+            None => toml_edit::ArrayOfTables::new(),
+            Some(old) if old.as_array().is_some_and(|old| old.is_empty()) => {
+                toml_edit::ArrayOfTables::new()
+            }
+            // Written some other way, such as `widget = [{ … }]`.
+            Some(_) => return Ok(plain),
+        };
+        let mut tables = toml_edit::ArrayOfTables::new();
+        let new = wanted
+            .get("widget")
+            .and_then(|widgets| widgets.as_array_of_tables());
+        for new in new.into_iter().flatten() {
+            let name = |table: &toml_edit::Table| {
+                table
+                    .get("instance")
+                    .and_then(|name| name.as_str())
+                    .map(str::to_owned)
+            };
+            let known = old.iter().find(|table| name(table) == name(new));
+            let mut table = known.cloned().unwrap_or_else(|| {
+                let mut table = toml_edit::Table::new();
+                table.decor_mut().set_prefix("\n");
+                table
+            });
+            merge(&mut table, new);
+            tables.push(table);
+        }
+        document["widget"] = if tables.is_empty() {
+            // Without it, the first widgets would come back.
+            toml_edit::value(toml_edit::Array::new())
+        } else {
+            toml_edit::Item::ArrayOfTables(tables)
+        };
+        Ok(document.to_string())
     }
 
     /// Names the widgets that have no name yet, and says if there were any.
-    fn name_instances(&mut self) -> Result<bool> {
+    pub fn name_instances(&mut self) -> Result<bool> {
         let mut taken = HashSet::new();
         for slot in self.widgets.iter().filter(|slot| !slot.instance.is_empty()) {
             check_id(&slot.instance).with_context(|| format!("instance = {:?}", slot.instance))?;
@@ -200,6 +259,41 @@ impl Config {
     }
 }
 
+/// Makes `table` say the same as `new`, leaving alone what already does.
+fn merge(table: &mut dyn toml_edit::TableLike, new: &dyn toml_edit::TableLike) {
+    let gone: Vec<String> = table
+        .iter()
+        .map(|(key, _)| key.to_owned())
+        .filter(|key| !new.contains_key(key))
+        .collect();
+    for key in gone {
+        table.remove(&key);
+    }
+    for (key, value) in new.iter() {
+        let plain = |item: &toml_edit::Item| {
+            let value = item.as_value().cloned();
+            value.map(|value| value.decorated("", "").to_string())
+        };
+        match table.get_mut(key) {
+            Some(old) if old.is_table_like() && value.is_table_like() => merge(
+                old.as_table_like_mut().expect("just checked"),
+                value.as_table_like().expect("just checked"),
+            ),
+            Some(old) if plain(old).is_some() && plain(old) == plain(value) => {}
+            Some(old) if old.is_value() && value.is_value() => {
+                // Keep the space and the comment around it.
+                let decor = old.as_value().expect("just checked").decor().clone();
+                let mut value = value.as_value().expect("just checked").clone();
+                *value.decor_mut() = decor;
+                *old = toml_edit::Item::Value(value);
+            }
+            _ => {
+                table.insert(key, value.clone());
+            }
+        }
+    }
+}
+
 fn write(text: &str) -> Result<()> {
     let path = Config::path();
     std::fs::create_dir_all(path.parent().expect("the file is in a folder"))?;
@@ -221,6 +315,39 @@ mod tests {
             .insert("path".into(), Value::Text("/".into()));
         let text = toml::to_string_pretty(&config).unwrap();
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
+    }
+
+    #[test]
+    fn saving_keeps_comments() {
+        let text = "# mine\nstyle = \"glass\" # best one\n\n[[widget]] # left\nid = \"clock\"\n\
+                    instance = \"clock\"\nx = 0 # edge\ny = 0\n\
+                    settings = { hours24 = true, seconds = false }\n\n\
+                    [[widget]]\nid = \"disk\"\ninstance = \"disk\"\nx = 4\ny = 0\n";
+        let mut config: Config = toml::from_str(text).unwrap();
+        assert_eq!(config.write_into(text).unwrap(), text);
+
+        config.widgets[0].x = 2;
+        config.widgets[0].design = Some("dial".into());
+        config.widgets[0]
+            .settings
+            .insert("seconds".into(), Value::Toggle(true));
+        config.widgets.remove(1);
+        config.widgets.push(Slot::new("system", (-1, 0)));
+        let text = config.write_into(text).unwrap();
+        for part in [
+            "# mine",
+            "# best one",
+            "# left",
+            "x = 2 # edge",
+            "seconds = true",
+        ] {
+            assert!(text.contains(part), "{part} in {text}");
+        }
+        assert_eq!(toml::from_str::<Config>(&text).unwrap(), config, "{text}");
+
+        config.widgets.clear();
+        let text = config.write_into(&text).unwrap();
+        assert_eq!(toml::from_str::<Config>(&text).unwrap(), config, "{text}");
     }
 
     #[test]
