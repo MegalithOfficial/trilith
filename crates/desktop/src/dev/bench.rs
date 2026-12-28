@@ -441,7 +441,11 @@ impl Render for Bench {
                     .overflow_hidden()
                     // The real wallpaper, as that is what it has to look good on.
                     .children(self.wallpaper.clone().map(|path| {
-                        img(path).absolute().inset_0().size_full().object_fit(gpui::ObjectFit::Cover)
+                        img(path)
+                            .absolute()
+                            .inset_0()
+                            .size_full()
+                            .object_fit(gpui::ObjectFit::Cover)
                     }))
                     .child(
                         div()
@@ -479,7 +483,7 @@ impl Render for Bench {
                                     // Runs of spaces matter in here.
                                     .child(line.replace(' ', "\u{a0}"))
                             }))
-                    }))
+                    })),
             )
             .child(self.bar(cx))
     }

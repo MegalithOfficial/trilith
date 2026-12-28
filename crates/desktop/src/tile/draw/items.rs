@@ -155,15 +155,20 @@ impl Draw<'_> {
                 .child(div().flex_1().min_w_0().truncate().child(item.text.clone()))
                 .children(pixels)
                 .children(
-                    facts.iter().map(|fact| div().text_color(quiet).child(fact.clone())),
+                    facts
+                        .iter()
+                        .map(|fact| div().text_color(quiet).child(fact.clone())),
                 )
                 .when(!item.value.is_empty(), |line| {
                     line.child(
                         div()
                             .flex_none()
                             // Keeps the gauges of all lines in one column.
-                            .when(look.level == Gauge::Pixels, |value| value.w(self.px(72.)).text_right())
-                            .font_weight(FontWeight::MEDIUM).child(item.value.clone()),
+                            .when(look.level == Gauge::Pixels, |value| {
+                                value.w(self.px(72.)).text_right()
+                            })
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(item.value.clone()),
                     )
                 }),
         );

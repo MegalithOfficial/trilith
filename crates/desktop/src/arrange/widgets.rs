@@ -159,11 +159,11 @@ impl Arrange {
                         .absolute()
                         .inset_0()
                         .occlude()
-                .cursor(if held.is_some() {
-                    CursorStyle::ClosedHand
-                } else {
-                    CursorStyle::OpenHand
-                })
+                        .cursor(if held.is_some() {
+                            CursorStyle::ClosedHand
+                        } else {
+                            CursorStyle::OpenHand
+                        })
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, event: &gpui::MouseDownEvent, _, _| {
@@ -246,9 +246,9 @@ impl Arrange {
                                 .text_size(px(13.))
                                 .child(size.to_string()),
                         );
-                    widget.when(resizing, |widget| widget.child(label)).when(
-                        !resizing,
-                        |widget| {
+                    widget
+                        .when(resizing, |widget| widget.child(label))
+                        .when(!resizing, |widget| {
                             widget.child(
                                 div()
                                     .id("remove")
@@ -266,14 +266,11 @@ impl Arrange {
                                     .border_1()
                                     .border_color(colors.border)
                                     .child(icon("x", 14., colors.ink))
-                                    .on_click(
-                                        cx.listener(move |this, _, _, cx| {
-                                            this.remove(&instance, cx);
-                                        }),
-                                    ),
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.remove(&instance, cx);
+                                    })),
                             )
-                        },
-                    )
+                        })
                 })
                 .into_any_element(),
         )
