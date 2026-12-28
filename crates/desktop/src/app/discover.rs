@@ -1,5 +1,3 @@
-//! What people have published, to look at and to install.
-
 use super::*;
 use crate::{
     packages::{
@@ -14,7 +12,7 @@ use std::{
     time::Instant,
 };
 
-/// How long the last search is good for. GitHub doesn't like many of them.
+/// GitHub allows 10 searches a minute without an account.
 const FRESH: Duration = Duration::from_secs(600);
 const CARD: f32 = 250.;
 
@@ -27,10 +25,8 @@ pub(super) enum Search {
     Failed(SharedString),
 }
 
-/// A package on its way to being installed.
 enum Step {
     Fetching,
-    /// It is here, and what it may do needs a yes.
     Asking(Arc<Bundle>),
     Installing,
     Removing,
@@ -72,7 +68,6 @@ fn key(listing: &Listing) -> String {
     format!("{} {:?} {}", listing.repository, entry.kind, entry.file)
 }
 
-/// Errors start small, because they often follow something else.
 fn sentence(text: String) -> String {
     let mut letters = text.chars();
     let first = letters.next().into_iter().flat_map(char::to_uppercase);
@@ -82,12 +77,9 @@ fn sentence(text: String) -> String {
 #[derive(PartialEq)]
 enum Presence {
     No,
-    /// The same version from the same place.
     Yes,
     Older,
-    /// Something else that has the same id.
     Taken,
-    /// A design for a widget that isn't there.
     Needs(String),
 }
 
@@ -135,7 +127,6 @@ impl Shell {
         .detach();
     }
 
-    /// The picture of a package. It is fetched the first time it is asked for.
     fn poster(&mut self, listing: &Listing, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         let key = key(listing);
         if let Some(picture) = self.discover.pictures.get(&key) {
@@ -181,7 +172,6 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let bundle = fetching.await;
             let _ = this.update(cx, |shell, cx| match bundle {
-                // Only widgets can do anything besides being drawn.
                 Ok(bundle) if bundle.kind() == Kind::Widget => {
                     shell.discover.step = Some((listing, Step::Asking(bundle.into())));
                     cx.notify();
@@ -198,7 +188,8 @@ impl Shell {
         cx.notify();
     }
 
-    /// Installs exactly what people were shown, not whatever is online by now.
+    /// Installs the bundle whose permissions were shown. Downloading it again
+    /// could give another one.
     fn install(&mut self, listing: Listing, bundle: Arc<Bundle>, cx: &mut Context<Self>) {
         self.discover.step = Some((listing.clone(), Step::Installing));
         cx.notify();
@@ -226,12 +217,10 @@ impl Shell {
         if let Err(error) = packages::remove(entry.kind, &entry.id, entry.widget.as_deref()) {
             return self.failed(listing.clone(), error, cx);
         }
-        // Widgets that used the style go back to an installed one.
         desk::reload(entry.kind, &entry.id, entry.widget.as_deref(), cx);
         self.reload(cx);
     }
 
-    /// Shows what was just installed where it can be used.
     fn installed(&mut self, bundle: &Bundle, cx: &mut Context<Self>) {
         desk::reload(bundle.kind(), bundle.id(), bundle.widget(), cx);
         self.previews = Previews::default();
@@ -363,7 +352,6 @@ impl Shell {
                 entry.kind == kind && self.matches(&texts, cx)
             })
             .collect::<Vec<_>>();
-        // The most liked one gets the large picture, if it has one.
         let first = shown
             .iter()
             .position(|listing| {
@@ -455,7 +443,6 @@ impl Shell {
             .into_any_element()
     }
 
-    /// A picture that fills its place, or the name where there is none.
     fn cover(
         &mut self,
         listing: &Listing,
@@ -606,7 +593,6 @@ impl Shell {
         let presence = presence(listing);
         let taken = presence == Presence::Taken;
         let there = matches!(presence, Presence::Yes | Presence::Older | Presence::Taken);
-        // Widgets have a page of their own for this.
         let removable = there && entry.kind != Kind::Widget;
         let unwanted = listing.clone();
         let stars = match listing.stars {
@@ -743,7 +729,6 @@ impl Shell {
             .into_any_element()
     }
 
-    /// The button that installs it, or what is in the way.
     fn get_button(
         &self,
         place: &str,
@@ -780,7 +765,6 @@ impl Shell {
             .into_any_element()
     }
 
-    /// Asks before a widget is installed, and says what went wrong.
     fn question(&self, colors: Colors, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (listing, step) = self.discover.step.as_ref()?;
         let (title, content, buttons) = match step {
@@ -875,7 +859,6 @@ impl Shell {
     }
 }
 
-/// Decodes an untrusted picture, within limits on its size and memory.
 fn decode(bytes: &[u8]) -> anyhow::Result<RenderImage> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
     let mut limits = image::Limits::default();

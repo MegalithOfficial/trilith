@@ -1,10 +1,3 @@
-//! Finds what people have published on GitHub.
-//!
-//! A repository with the topic `trilith-widget` is looked at. Its latest release
-//! has a `trilith.toml` that lists packages, next to the packages themselves and
-//! their pictures. What is said there is only used to show it: what a widget may
-//! do is read from the package.
-
 use crate::packages::bundle::{Bundle, Kind, Origin, is_plain};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -24,14 +17,12 @@ static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
         .into()
 });
 
-/// Something else to ask in place of GitHub, to try things out.
 fn test_server() -> Option<String> {
     cfg!(debug_assertions)
         .then(|| std::env::var("TRILITH_STORE").ok())
         .flatten()
 }
 
-/// `trilith.toml` in a release.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Index {
     #[serde(default, rename = "package")]
@@ -49,10 +40,8 @@ pub struct Entry {
     pub description: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub version: String,
-    /// The widget a design is for.
     #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
     pub widget: Option<String>,
-    /// The package, a file in the same release.
     pub file: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
@@ -60,7 +49,6 @@ pub struct Entry {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Listing {
-    /// Such as `someone/their-widgets`.
     pub repository: String,
     pub stars: u64,
     pub entry: Entry,
@@ -100,7 +88,7 @@ pub(super) fn ask(path: &str, most: u64) -> Result<Vec<u8>> {
     get(&format!("{server}{path}"), most)
 }
 
-/// The address of a file in the latest release. Both parts have to be checked.
+/// Both parts must have been checked.
 fn asset(repository: &str, file: &str) -> String {
     let server = test_server().unwrap_or_else(|| "https://github.com".into());
     let file = file.replace(' ', ".");
@@ -119,7 +107,6 @@ fn is_repository(name: &str) -> bool {
     })
 }
 
-/// Fits what a stranger wrote into the space it gets.
 fn shorten(text: &mut String, most: usize) {
     if let Some((end, _)) = text.char_indices().nth(most) {
         text.truncate(end);
@@ -151,7 +138,7 @@ fn read_index(text: &str) -> Result<Vec<Entry>> {
     Ok(entries)
 }
 
-/// Everything there is, the most liked first. Blocks for a while.
+/// Blocks.
 pub fn search() -> Result<Vec<Listing>> {
     let path =
         format!("/search/repositories?q=topic:{TOPIC}&sort=stars&per_page={MOST_REPOSITORIES}");
@@ -164,7 +151,6 @@ pub fn search() -> Result<Vec<Listing>> {
         .take(MOST_REPOSITORIES)
         .collect();
     let read = |repository: &Repository| {
-        // Many will have the topic before their first release.
         let index = get(&asset(&repository.full_name, "trilith.toml"), 1 << 20).ok()?;
         let entries = read_index(std::str::from_utf8(&index).ok()?)
             .inspect_err(|error| eprintln!("trilith: {}: {error:#}", repository.full_name));
@@ -213,7 +199,6 @@ impl Listing {
         get(&asset(&self.repository, file), 6 << 20)
     }
 
-    /// Fetches the package. It has to be what the listing said it is.
     pub fn download(&self) -> Result<Bundle> {
         let bytes = get(&asset(&self.repository, &self.entry.file), 32 << 20)?;
         let bundle = Bundle::read(&bytes, &self.entry.id)?;

@@ -1,5 +1,3 @@
-//! Puts layers on the screen.
-
 use super::*;
 
 pub(super) fn color(color: u32) -> Hsla {
@@ -39,14 +37,12 @@ pub(super) fn paint(
     match &layer.content {
         Content::Group | Content::Field(_) => {}
         Content::Block(block) => {
-            // A circle looks the same however it is turned.
             let round = block.radius.top_left * 2. >= block.width.max(block.height) - 0.01
                 && (block.left + block.width / 2.).abs() < 0.01
                 && (block.top + block.height / 2.).abs() < 0.01;
             if let (Some(image), true) = (image, place.is_straight() || round) {
                 let bounds = place.bounds(block);
                 let corners = corners(block, place.scale.abs());
-                // Fails only when the graphics card is out of memory.
                 let _ = window.paint_image(bounds, bounds, corners, image.clone(), 0, false);
             } else if let Some(fill) = &layer.fill {
                 if place.is_straight() || round {
@@ -102,7 +98,6 @@ pub(super) fn paint(
                 let corners = corners(&shown.block, place.scale.abs());
                 let _ = window.paint_image(bounds, picture, corners, image.clone(), 0, false);
             } else if let Some(fill) = &layer.fill {
-                // Until there is a picture, or in place of one.
                 shape(
                     &outline(&shown.block),
                     place,
@@ -143,8 +138,7 @@ pub(super) fn background(paint: &Paint, turned: f32) -> Background {
     match paint {
         Paint::Solid(solid) => solid_background(color(*solid)),
         Paint::Gradient(gradient) => {
-            // Shapes have no pictures behind them: the first and last colour
-            // have to do.
+            // GPUI's paths only support gradients with two stops.
             let (Some(first), Some(last)) = (gradient.stops.first(), gradient.stops.last()) else {
                 return solid_background(gpui::transparent_black());
             };
@@ -157,7 +151,6 @@ pub(super) fn background(paint: &Paint, turned: f32) -> Background {
     }
 }
 
-/// A gradient as a picture.
 pub(super) fn raster(gradient: &wire::Gradient, width: u32, height: u32) -> RenderImage {
     let stops: Vec<(f32, [f32; 4])> = gradient
         .stops
@@ -193,7 +186,7 @@ pub(super) fn raster(gradient: &wire::Gradient, width: u32, height: u32) -> Rend
             Spread::Conic => (dx.atan2(-dy) / TAU - gradient.turn).rem_euclid(1.),
         };
         let [r, g, b, a] = shade(at);
-        // Mixed with the opacity counted in, stored without; blue goes first.
+        // `shade` returns premultiplied RGBA, GPUI expects straight BGRA.
         let channel = |value: f32| (value / a.max(1e-4) * 255.).round().clamp(0., 255.) as u8;
         image::Rgba([channel(b), channel(g), channel(r), (a * 255.).round() as u8])
     });

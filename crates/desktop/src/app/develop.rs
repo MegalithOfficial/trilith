@@ -1,5 +1,3 @@
-//! What people make themselves, shown while they work on it.
-
 use super::{
     details::{corners, panel},
     *,
@@ -13,7 +11,6 @@ use gpui::{AnyElement, FontWeight, PathPromptOptions};
 use std::path::PathBuf;
 use trilith_runtime::{DesignManifest, Event};
 
-/// What instances in development are called before their size.
 pub const BENCH: &str = "dev-";
 const MOST_RECENT: usize = 12;
 
@@ -23,7 +20,6 @@ struct Folder {
     kind: Kind,
     id: String,
     name: String,
-    /// The widget a design is for.
     widget: Option<String>,
 }
 
@@ -115,7 +111,6 @@ impl Develop {
     }
 }
 
-/// Passes on what a widget in development asks for.
 pub fn answer_bench(instance: &str, event: Event, cx: &mut App) {
     let Some(window) = cx.global::<Desk>().app else {
         return;
@@ -181,7 +176,6 @@ impl Shell {
         (develop.problem, develop.work) = (None, None);
     }
 
-    /// Does something that takes a while with the folder that is open.
     fn work(
         &mut self,
         name: &'static str,
@@ -208,7 +202,6 @@ impl Shell {
                     Ok(()) => Work::Done(done(shell, &folder, cx).into()),
                     Err(error) => Work::Failed(format!("{error:#}").into()),
                 };
-                // Another one may be open by now.
                 let open = shell.develop.open.as_ref();
                 shell.develop.work = open
                     .is_some_and(|(open, _)| open.path == folder.path)

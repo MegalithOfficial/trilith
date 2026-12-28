@@ -1,8 +1,5 @@
-//! The fonts and pictures a design brings along.
-
 use super::*;
 
-/// A font file, to draw letters as shapes.
 pub(super) struct Face {
     family: String,
     weight: f32,
@@ -10,7 +7,6 @@ pub(super) struct Face {
     bytes: Vec<u8>,
 }
 
-/// The files a design brings along.
 #[derive(Default)]
 pub struct Files {
     pub(super) images: PathBuf,

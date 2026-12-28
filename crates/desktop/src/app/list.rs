@@ -1,5 +1,3 @@
-//! The line at the top and the list on the left.
-
 use super::*;
 use crate::{config, desk::looks::Preview, ui::icon};
 use gpui::{AnyElement, MouseButton};
@@ -168,7 +166,6 @@ impl Shell {
         colors: Colors,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        // The place in the whole list decides on the colours.
         let pages = self.pages(cx).into_iter().enumerate().filter(|(_, page)| {
             let desk = cx.global::<Desk>();
             let id = match page {

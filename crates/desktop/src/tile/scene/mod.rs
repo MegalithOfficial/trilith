@@ -1,6 +1,3 @@
-//! Draws what a design asked for, and moves it. The design says where things
-//! are; the frames in between are made here.
-
 mod files;
 mod icon;
 mod motion;
@@ -36,22 +33,18 @@ use trilith_runtime::scene::{
 
 pub use files::Files;
 
-/// Sends a message, with what was typed if there was a field.
 pub type Tell = Rc<dyn Fn(&[u8], Option<&str>, &mut App)>;
 
-/// What one design has on screen.
 pub struct Stage {
     files: Rc<Files>,
     moving: HashMap<String, Moving>,
     last: Option<Instant>,
-    /// Seconds of movement so far. It stands still while nothing moves.
     clock: f64,
-    /// Below 1 is slow motion.
     pub speed: f32,
     hovered: Option<String>,
     held: Option<String>,
     images: HashMap<String, Option<Arc<RenderImage>>>,
-    /// Gradients GPUI can't draw, as pictures, and whether they are in use.
+    /// The flag says whether the current scene uses it.
     gradients: HashMap<u64, (Arc<RenderImage>, bool)>,
     fields: HashMap<String, Entity<TextInput>>,
 }
@@ -72,7 +65,6 @@ impl Stage {
         }
     }
 
-    /// Shows changed fonts and pictures. Everything stays where it is.
     pub fn set_files(&mut self, files: Files) {
         self.files = files.into();
         self.images.clear();
@@ -84,13 +76,11 @@ impl Stage {
         self.clock = 0.;
     }
 
-    /// Whether anything in `scene` moves by itself or when it appears.
     pub fn moves(scene: &Scene) -> bool {
         let mut layers = scene.layers.iter();
         layers.any(|layer| layer.enter.is_some() || layer.cycle.is_some())
     }
 
-    /// Layers without a name go by their number.
     fn keys(scene: &Scene) -> Vec<String> {
         let mut seen = HashMap::new();
         scene
@@ -99,7 +89,6 @@ impl Stage {
             .enumerate()
             .map(|(index, layer)| match layer.name.as_str() {
                 "" => format!("#{index}"),
-                // Two of the same name would fight over their place.
                 name => match seen.insert(name, index) {
                     None => name.to_owned(),
                     Some(_) => format!("{name}#{index}"),
@@ -108,8 +97,6 @@ impl Stage {
             .collect()
     }
 
-    /// Moves everything on by the time that has passed. Returns where the
-    /// layers are and whether another frame is needed.
     fn advance(
         &mut self,
         scene: &Scene,
@@ -117,7 +104,8 @@ impl Stage {
         scale: f32,
         now: Instant,
     ) -> (Vec<Placed>, bool) {
-        // After a pause the first frame starts where the last one ended.
+        /* The clock stops while nothing moves, so the time since the last frame
+        can be long. */
         let seconds = self
             .last
             .map_or(0., |last| (now - last).as_secs_f32().min(1. / 30.))
@@ -162,7 +150,6 @@ impl Stage {
                 if cycle.smooth {
                     part = part * part * (3. - 2. * part);
                 }
-                // On top of wherever the spring has it.
                 let (from, to) = (numbers(&layer.pose, layer), numbers(&cycle.to, layer));
                 for (index, value) in values.iter_mut().enumerate() {
                     *value += (to[index] - from[index]) * part;
@@ -225,7 +212,8 @@ impl Stage {
                 ),
             );
         }
-        // On top of all drawing, in the same order, so the front one wins.
+        /* Hit areas go on top of all drawing. They keep the order of the
+        layers, so the front one gets the click. */
         for (index, layer) in scene.layers.iter().enumerate() {
             if let Content::Field(field) = &layer.content {
                 let input = Self::field(this, &keys[index], field, tell, cx);
@@ -261,7 +249,6 @@ impl Stage {
         tile.into_any_element()
     }
 
-    /// The part of the tile where a layer reacts to the pointer.
     fn pointer(
         this: &Entity<Self>,
         index: usize,
@@ -318,8 +305,7 @@ impl Stage {
         area.into_any_element()
     }
 
-    /// Fields outlive the scenes they are in, or typing would stop at every
-    /// new one.
+    /// Kept across scenes, or typing would lose focus.
     fn field(
         this: &Entity<Self>,
         key: &str,
@@ -343,7 +329,6 @@ impl Stage {
         input
     }
 
-    /// Finds the pictures a layer needs.
     fn prepare(
         &mut self,
         layer: &Layer,
@@ -383,7 +368,6 @@ impl Stage {
             return None;
         }
         let scale = window.scale_factor();
-        // Colours change slowly, so half the pixels are plenty for large ones.
         let pixels = |length: f32| ((length * scale) as u32).clamp(1, 384);
         let (width, height) = (pixels(block.width), pixels(block.height));
         let key = {
@@ -410,7 +394,6 @@ impl Stage {
     }
 
     fn file(&self, name: &str) -> Option<Encoded> {
-        // Only a plain name: the folder is all a design may show.
         let path = Path::new(name);
         if path.components().count() != 1 || path.file_name()? != name {
             return None;
@@ -418,7 +401,6 @@ impl Stage {
         encoded(name, std::fs::read(self.files.images.join(name)).ok()?)
     }
 
-    /// Lets go of what the last scene no longer shows.
     fn clean(&mut self, keys: &[String], window: &mut Window, cx: &mut App) {
         self.fields.retain(|key, _| keys.contains(key));
         self.gradients.retain(|_, (image, used)| {
@@ -427,7 +409,6 @@ impl Stage {
             }
             std::mem::take(used)
         });
-        // Album covers come and go. Dropped ones are loaded again when needed.
         if self.images.len() > 24 {
             for image in self.images.drain().filter_map(|(_, image)| image) {
                 cx.drop_image(image, Some(window));
@@ -456,7 +437,6 @@ fn encoded(name: &str, bytes: Vec<u8>) -> Option<Encoded> {
     Some(Encoded::from_bytes(format, bytes))
 }
 
-/// The box around a layer and everything in it, on the tile.
 fn reach(
     scene: &Scene,
     placed: &[Placed],
@@ -532,7 +512,6 @@ mod tests {
 
     #[test]
     fn a_hand_never_goes_back_around() {
-        // From second 59 to second 0.
         let mut hand = moving(59. / 60.);
         let motion = Motion {
             stiffness: 900.,
@@ -566,7 +545,6 @@ mod tests {
     fn groups_carry_their_layers_along() {
         let group = Placed::START.inside([100., 50., 0.25, 2., 0.5, 1.]);
         let child = group.inside([10., 0., 0., 1., 0.5, 1.]);
-        // A quarter turn sends "right" down, twice as far.
         assert!((child.x - 100.).abs() < 0.01 && (child.y - 70.).abs() < 0.01);
         assert_eq!((child.scale, child.opacity), (2., 0.25));
     }

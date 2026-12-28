@@ -1,5 +1,3 @@
-//! Text, as large as there is room for.
-
 use super::*;
 
 impl Draw<'_> {
@@ -58,7 +56,6 @@ impl Draw<'_> {
             .into()
     }
 
-    /// The width of the texts that share a row with a hero.
     pub(super) fn widths_beside_hero(&self, row: &Node, gap: f32, window: &Window) -> f32 {
         let texts = || {
             row.children.iter().filter_map(|child| match &child.part {
@@ -73,14 +70,11 @@ impl Draw<'_> {
             .filter(|text| text.role != Role::Hero)
             .map(|text| {
                 let kind = self.style.text(text.role);
-                // Rounded up, as a hair too little already cuts the text off.
                 self.measure(&text.content, kind, kind.size, window).ceil() + gap + 1.
             })
             .sum()
     }
 
-    /// The largest size at which a hero fits with a label above it and a note
-    /// and a gauge below.
     pub(super) fn fit(&self, content: &str, kind: &Type, window: &Window) -> f32 {
         const TRIED: f32 = 100.;
         let look = &self.style.tile;

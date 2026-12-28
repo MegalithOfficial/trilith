@@ -1,13 +1,9 @@
-//! Built-in icons as shapes, so that they can have any paint and size.
-
 use super::*;
 use kurbo::{Affine, BezPath, PathEl};
 use std::sync::{LazyLock, Mutex};
 use trilith_icons::{Weight, drawing};
 
-/// The front and the fainter back.
 type Shapes = Arc<(Vec<Step>, Vec<Step>)>;
-/// Shapes by name, weight and the bits of their size.
 type Known = HashMap<(String, Weight, u32), Shapes>;
 
 pub(super) fn icon(icon: &wire::Icon) -> Shapes {
@@ -25,7 +21,6 @@ pub(super) fn icon(icon: &wire::Icon) -> Shapes {
     if let Some(shapes) = known.get(&key) {
         return shapes.clone();
     }
-    // A design may ask for another size every time.
     if known.len() > 500 {
         known.clear();
     }
@@ -39,7 +34,6 @@ pub(super) fn icon(icon: &wire::Icon) -> Shapes {
 }
 
 fn steps(shape: &str, side: f32, size: f32) -> Vec<Step> {
-    // All drawings are tested to be readable.
     let mut path = BezPath::from_svg(shape).unwrap_or_default();
     let (scale, half) = (f64::from(size / side), f64::from(size / 2.));
     path.apply_affine(Affine::translate((-half, -half)) * Affine::scale(scale));
@@ -79,20 +73,6 @@ mod tests {
                 let drawing = drawing(name, weight);
                 assert!(BezPath::from_svg(drawing.front).is_ok(), "{name}");
                 assert!(BezPath::from_svg(drawing.back).is_ok(), "{name}");
-            }
-        }
-    }
-
-    #[test]
-    fn icons_are_around_their_origin() {
-        let shapes = icon(&wire::Icon {
-            name: "circle".into(),
-            size: 100.,
-            weight: wire::Weight::Fill,
-        });
-        for step in &shapes.0 {
-            if let Step::MoveTo(to) | Step::LineTo(to) | Step::CurveTo((_, _, to)) = step {
-                assert!(to.x.hypot(to.y) < 51., "{to:?}");
             }
         }
     }

@@ -1,13 +1,11 @@
-//! `trilith dev`: shows a widget, design or style in every size and brings it
-//! up to date whenever a file is saved.
-
 mod bench;
 mod project;
 mod workshop;
 
 use crate::{
     config::{self, Config},
-    desk::wallpaper::{self, Palette},
+    desk::background,
+    desk::wallpaper::Palette,
     desk::{self, Desk, place},
     packages::build,
     tile::scene::Files,
@@ -40,12 +38,10 @@ use workshop::*;
 
 fn open(project: Project, cx: &mut App) -> Result<()> {
     input::bind_keys(cx);
-    // The window's own font comes with this style.
     Style::load("glass", cx)?;
     let state = config::state().join("dev");
     let (runtime, mut events) = Runtime::new(&state, web::secrets())?;
     let runtime = Arc::new(runtime);
-    // An empty desktop: this never touches the real one's settings.
     let config = Config {
         widgets: Vec::new(),
         ..Config::default()

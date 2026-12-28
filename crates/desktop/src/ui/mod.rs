@@ -1,5 +1,3 @@
-//! What Trilith's own windows have in common.
-
 pub mod assets;
 pub mod input;
 
@@ -73,7 +71,6 @@ pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
         .text_color(color)
 }
 
-/// Something that is on or off. It slides if it was only just pressed.
 pub fn switch(name: &str, on: bool, slides: bool, colors: Colors) -> impl IntoElement + use<> {
     let knob = div()
         .absolute()

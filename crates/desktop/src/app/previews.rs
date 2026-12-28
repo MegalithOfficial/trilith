@@ -1,5 +1,3 @@
-//! Widgets that run only to be looked at in the window.
-
 use super::{Shell, Tab};
 use crate::{
     config::Slot,
@@ -14,19 +12,15 @@ type Wanted = (Slot, Option<String>, Preview);
 #[derive(Default)]
 struct Place {
     shown: Option<Entity<Tile>>,
-    /// Takes over once it has something to show, so that nothing blinks.
     next: Option<Entity<Tile>>,
-    /// What the latest of them was made for.
     made: Option<Wanted>,
     wanted: Option<Wanted>,
     problem: Option<String>,
 }
 
-/// The widgets in view, by where they are.
 #[derive(Default)]
 pub struct Previews {
     places: HashMap<String, Place>,
-    /// Where they are asked for, from first to last.
     order: Vec<String>,
 }
 
@@ -35,8 +29,6 @@ impl Previews {
         self.order.clear();
     }
 
-    /// What there is to show at the moment. `usual` is the style of widgets
-    /// that have none of their own.
     pub fn get(
         &mut self,
         place: String,
@@ -45,7 +37,6 @@ impl Previews {
         how: Preview,
         cx: &mut Context<Shell>,
     ) -> Option<Entity<Tile>> {
-        // Where it is and what it is called don't show.
         let mut slot = Slot {
             instance: String::new(),
             ..slot.clone()
@@ -64,8 +55,7 @@ impl Previews {
         self.places.get(place)?.problem.as_deref()
     }
 
-    /// Stops what isn't in view any more and starts one that is. Returns
-    /// whether there are others to start.
+    /// Returns whether there are others to start.
     pub fn end(&mut self, cx: &mut Context<Shell>) -> bool {
         self.places.retain(|place, _| self.order.contains(place));
         let mut started = false;

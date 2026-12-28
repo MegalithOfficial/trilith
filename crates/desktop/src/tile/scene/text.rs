@@ -1,9 +1,7 @@
-//! Text, as glyphs or as shapes.
-
 use super::*;
 
-/// Above this, letters are drawn as shapes: they are sharper that way and
-/// don't fill the graphics card's memory with huge glyphs.
+/// Larger letters are drawn as paths, which are sharper and don't fill the
+/// glyph atlas.
 pub(super) const LARGEST_GLYPH: f32 = 110.;
 
 pub(super) struct Line {
@@ -11,11 +9,9 @@ pub(super) struct Line {
     pub(super) width: f32,
 }
 
-/// A text broken into lines, relative to its origin.
 pub(super) struct Set {
     pub(super) lines: Vec<Line>,
     pub(super) size: f32,
-    /// The baseline of the first line.
     pub(super) first: f32,
     leading: f32,
 }
@@ -62,7 +58,6 @@ pub(super) fn set(text: &Text, window: &mut Window) -> Set {
         if whole.width <= most {
             return whole;
         }
-        // Halving finds the longest start that fits in a few steps.
         let ends: Vec<usize> = line.char_indices().map(|(index, _)| index).collect();
         let (mut fits, mut over) = (0, ends.len());
         while over - fits > 1 {
@@ -115,7 +110,6 @@ pub(super) fn set(text: &Text, window: &mut Window) -> Set {
                 broken.push(line);
             }
             if broken.len() > limit {
-                // The rest goes on the last line, which is then cut off.
                 let rest = broken.split_off(limit - 1).join(" ");
                 broken.push(rest);
             }
@@ -124,7 +118,7 @@ pub(super) fn set(text: &Text, window: &mut Window) -> Set {
     }
     let leading = size * text.leading;
     let below = leading * lines.len().saturating_sub(1) as f32;
-    // The height of capitals and digits, which is what looks centred.
+    // Centred by the height of capitals and digits, not by the line height.
     let capital = size * 0.7;
     let first = match text.along {
         Along::Baseline => 0.,
@@ -140,7 +134,6 @@ pub(super) fn set(text: &Text, window: &mut Window) -> Set {
     }
 }
 
-/// Collects a letter's outline, with y pointing down as on screen.
 pub(super) struct Letter<'a> {
     path: &'a mut PathBuilder,
     place: &'a Placed,
@@ -194,7 +187,7 @@ pub(super) fn write(
         && place.is_straight()
         && (place.scale - 1.).abs() < 1e-3
         && set.size <= LARGEST_GLYPH;
-    // Only fonts the design brings along can be turned into shapes.
+    // Only fonts from the design's folder can be drawn as paths.
     let face = if plain { None } else { files.face(text) };
 
     // One path for all letters, so that a gradient runs through the whole text.

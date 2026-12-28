@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+publish = false
 
 [[bin]]
 name = "trilith"
@@ -17,7 +18,9 @@ gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["wayland", "x11"] }
 kurbo = "0.13"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+jxl-oxide = { version = "0.12", default-features = false, features = ["image"] }
 notify = "8"
+raw-window-handle = "0.6"
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
@@ -29,6 +32,8 @@ unicode-segmentation = "1"
 zbus = "5"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 ureq = "3"
+wayland-client = "0.31"
+x11rb = { version = "0.13", features = ["randr"] }
 
 [dev-dependencies]
 tempfile = "3"

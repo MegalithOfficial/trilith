@@ -1,20 +1,16 @@
-//! Whether there is a newer Trilith. It only says so: whatever installed this
-//! one also has to update it.
-
 use crate::{config::state, packages::store};
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::time::Duration;
 
 const REPOSITORY: &str = "MegalithOfficial/trilith";
-/// How long an answer is good for.
 const FRESH: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version([u32; 3]);
 
 impl Version {
-    /// Reads `1.2.3`, with or without a `v`. Others aren't finished releases.
+    /// Pre-releases such as `1.2.3-rc1` don't parse, so they are never offered.
     fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
         let mut parts = text.strip_prefix('v').unwrap_or(text).split('.');
@@ -40,8 +36,7 @@ struct Release {
     tag_name: String,
 }
 
-/// The latest version, if it is newer than this one. Asks GitHub at most once
-/// a day.
+/// Asks GitHub at most once a day.
 pub fn newer() -> Result<Option<Version>> {
     let note = state().join("latest-version");
     let known = std::fs::metadata(&note)

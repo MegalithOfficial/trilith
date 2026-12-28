@@ -1,6 +1,4 @@
-// Runs in KWin. Puts away the windows that are open now, ours too, and brings them back
-// when the window we arrange the desktop in closes, whatever the reason.
-// Windows that open in between, such as a screenshot tool, are left alone.
+// Runs in KWin, so the windows come back even if Trilith crashes.
 const PROGRAM = 0; // Replaced by the number of our process.
 const before = workspace.activeWindow;
 const away = workspace.stackingOrder.filter(window =>

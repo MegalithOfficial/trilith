@@ -1,5 +1,3 @@
-//! Puts widgets on the desktop.
-
 mod app;
 mod arrange;
 mod config;
@@ -18,8 +16,13 @@ use ui::assets::Assets;
 
 fn main() -> Result<()> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if matches!(
+        arguments.first().map(String::as_str),
+        None | Some("arrange" | "dev")
+    ) {
+        desk::x11::choose()?;
+    }
     match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        // Clicking the icon again shows the window.
         [] if remote::send("open").is_ok() => return Ok(()),
         [] => {}
         ["--version"] => {
@@ -41,6 +44,7 @@ fn main() -> Result<()> {
              [--size 4x2]… [--set name=value]…\n  trilith --version"
         ),
     }
+    jxl_oxide::integration::register_image_decoding_hook();
     gpui_platform::application()
         .with_assets(Assets)
         .with_quit_mode(QuitMode::Explicit)

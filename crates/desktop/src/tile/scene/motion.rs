@@ -1,17 +1,12 @@
-//! Where layers are, and how they get there.
-
 use super::*;
 
-/// Everything about a layer that moves.
 #[derive(Clone, Copy)]
 pub(super) struct Moving {
     /// x, y, turn, scale, opacity and how much of the stroke is drawn.
     pub(super) values: [SpringState; 6],
-    /// On the stage's clock.
     pub(super) began: f64,
 }
 
-/// Differences too small to see.
 pub(super) const STILL: [f32; 6] = [0.05, 0.05, 0.0002, 0.001, 0.004, 0.0005];
 
 pub(super) fn numbers(pose: &Pose, layer: &Layer) -> [f32; 6] {
@@ -37,9 +32,8 @@ impl Moving {
         }
     }
 
-    /// One step towards `target`. Returns whether there is more to go.
     pub(super) fn step(&mut self, mut target: [f32; 6], motion: Motion, seconds: f32) -> bool {
-        // The short way round.
+        // Turns the short way round.
         target[2] += (self.values[2].position - target[2]).round();
         let spring = SpringConfig::new(motion.stiffness, motion.damping, 1.);
         let mut moving = false;
@@ -60,7 +54,6 @@ impl Moving {
     }
 }
 
-/// Where a layer ends up on the tile, with its groups counted in.
 #[derive(Clone, Copy)]
 pub(super) struct Placed {
     pub(super) x: f32,
@@ -105,7 +98,6 @@ impl Placed {
         )
     }
 
-    /// Where a block goes, when it isn't turned.
     pub(super) fn bounds(&self, block: &Block) -> Bounds<Pixels> {
         let scale = self.scale.abs();
         Bounds::new(

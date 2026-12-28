@@ -1,7 +1,3 @@
-//! `.trilith` files: a widget, a design or a style that is ready to run, packed
-//! as a zip. Whoever made one can't be trusted, so nothing in it gets to choose
-//! where it is written, and it is read completely before any of it is used.
-
 use crate::{
     config::{data, shared},
     tile::style,
@@ -32,17 +28,14 @@ pub enum About {
     Style { id: String, name: String },
 }
 
-/// What was in a file, checked but not installed.
 #[derive(Clone, Debug)]
 pub struct Bundle {
     pub about: About,
     files: Vec<(String, Vec<u8>)>,
 }
 
-/// Where something came from, kept next to it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Origin {
-    /// Such as `someone/their-widgets`. Empty for one from a file.
     pub repository: String,
     #[serde(default)]
     pub version: String,
@@ -69,7 +62,7 @@ fn belongs(name: &str) -> bool {
 }
 
 impl Bundle {
-    /// `id` is what a style will be called; the others know that themselves.
+    /// `id` is only used for styles, which don't have one in their file.
     pub fn read(bytes: &[u8], id: &str) -> Result<Self> {
         let mut archive =
             zip::ZipArchive::new(Cursor::new(bytes)).context("this isn't a .trilith file")?;
@@ -90,7 +83,8 @@ impl Bundle {
                 "{name:?} doesn't belong in it"
             );
             let mut content = Vec::new();
-            // The size it claims to have may be a lie.
+            /* The size in the zip header can be wrong, so what is read is
+            limited as well. */
             file.take(left + 1).read_to_end(&mut content)?;
             left = left
                 .checked_sub(content.len() as u64)
@@ -172,7 +166,6 @@ impl Bundle {
         }
     }
 
-    /// The widget a design is for.
     pub fn widget(&self) -> Option<&str> {
         match &self.about {
             About::Design(manifest) => Some(&manifest.widget),
@@ -184,13 +177,12 @@ impl Bundle {
         place(self.kind(), self.id(), self.widget())
     }
 
-    /// Puts it where it is used from, in place of an older one from `origin`.
-    /// Compiles it first, so what doesn't work never gets there.
+    /// It is compiled before the old one is replaced.
     pub fn install(&self, origin: &Origin, runtime: Option<&Runtime>) -> Result<()> {
         let place = self.place();
         may_replace(self.kind(), self.id(), self.widget(), origin)?;
         let parent = place.parent().context("it is in a folder")?;
-        // Ids have no dots, so it can't be in anyone's way.
+        // Ids can't contain dots, so this never clashes with an installed one.
         let new = parent.join(format!(".new-{}", self.id()));
         let _ = std::fs::remove_dir_all(&new);
         let done = self.write(&new, origin, runtime).and_then(|()| {
@@ -226,12 +218,11 @@ impl Bundle {
     }
 }
 
-/// Where something is once it is installed. The ids have to be checked.
+/// `id` and `widget` must have been checked, as they end up in a path.
 pub fn place(kind: Kind, id: &str, widget: Option<&str>) -> PathBuf {
     data().join(path(kind, id, widget))
 }
 
-/// Where something is now: installed by the user, or else part of Trilith.
 pub fn find(kind: Kind, id: &str, widget: Option<&str>) -> PathBuf {
     let own = place(kind, id, widget);
     if own.exists() {
@@ -253,13 +244,13 @@ fn path(kind: Kind, id: &str, widget: Option<&str>) -> PathBuf {
     }
 }
 
-/// Where the thing in `place` came from. None if it was built here.
+/// None if it was built here.
 pub fn origin(place: &Path) -> Option<Origin> {
     toml::from_str(&std::fs::read_to_string(place.join("origin.toml")).ok()?).ok()
 }
 
-/// Two people may choose the same id. The second doesn't get to replace the
-/// first, or a clock could turn into something else.
+/// Ids aren't unique across authors. Without this, someone else's package could
+/// replace an installed one.
 fn may_replace(kind: Kind, id: &str, widget: Option<&str>, new: &Origin) -> Result<()> {
     ensure!(
         kind != Kind::Style || style::built_in().all(|(other, _)| other != id),
@@ -280,7 +271,6 @@ fn may_replace(kind: Kind, id: &str, widget: Option<&str>, new: &Origin) -> Resu
     Ok(())
 }
 
-/// Packs what is in `folder`, with the program that was built from it.
 pub fn pack(folder: &Path, kind: Kind, wasm: Option<&Path>) -> Result<Vec<u8>> {
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default()

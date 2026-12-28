@@ -1,36 +1,29 @@
-//! Watches the files and builds them again.
-
 use super::*;
 
 pub(super) enum News {
     Building,
     Widget(Package, Duration),
     Design(Design, Duration),
-    /// Fonts, pictures or the style changed.
     Files,
     Failed(String),
 }
 
-/// Compiles and watches, on a thread of its own.
 pub(super) struct Workshop {
     pub(super) project: Project,
     pub(super) runtime: Arc<Runtime>,
     pub(super) news: async_channel::Sender<News>,
-    /// Files the last builds were made of.
     pub(super) widget_files: HashSet<PathBuf>,
     pub(super) design_files: HashSet<PathBuf>,
 }
 
 impl Workshop {
     fn tell(&self, news: News) {
-        // Fails only when nobody looks any more, and then this ends soon.
         let _ = self.news.send_blocking(news);
     }
 
     fn widget(&mut self) -> Result<()> {
         let started = Instant::now();
         let folder = self.project.widget.clone();
-        // First, so that a mistake in here shows even when nothing compiles.
         let manifest = Manifest::read(&folder.join("widget.toml"))?;
         let wasm = if is_source(&folder) {
             let (wasm, files) = build::fast(&folder)?;
@@ -70,7 +63,6 @@ impl Workshop {
         }
     }
 
-    /// Whether a change to `path` means building `folder` again.
     fn concerns(path: &Path, folder: &Path, files: &HashSet<PathBuf>) -> bool {
         files.contains(path)
             || path.starts_with(folder.join("src"))
@@ -93,20 +85,19 @@ impl Workshop {
         let mut built = [false, false];
         let (mut widget, mut design, mut files) = (true, true, false);
         loop {
-            // First, so that it can't hide a problem with a build.
             if files {
                 self.tell(News::Files);
             }
             if widget {
                 built[0] = self.try_to(Self::widget);
             }
-            // One problem at a time: the widget's stays on screen.
             if design && built[0] {
                 built[1] = self.project.design.is_none() || self.try_to(Self::design);
             }
 
-            // Shared code can be anywhere, so look at what was really used.
-            // Folders rather than files: editors save by replacing the file.
+            /* A crate can use files outside its own folder. Folders are watched
+            because editors save by replacing the file, which ends a watch on
+            the file itself. */
             let mut folders: Vec<PathBuf> = self
                 .widget_files
                 .iter()
@@ -136,7 +127,6 @@ impl Workshop {
                     Err(mpsc::RecvTimeoutError::Timeout) => continue,
                     Err(gone) => return Err(gone.into()),
                 };
-                // Saving makes several changes in a row.
                 while let Ok(more) = changes.recv_timeout(Duration::from_millis(30)) {
                     paths.extend(more);
                 }
@@ -159,7 +149,6 @@ impl Workshop {
                             });
                 }
             }
-            // What failed is tried again, so its problem stays until it's gone.
             widget |= !built[0];
             design |= !built[1];
         }

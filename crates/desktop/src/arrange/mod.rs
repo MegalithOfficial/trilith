@@ -1,55 +1,48 @@
-//! Arranging the desktop: all other windows hide, widgets can be dragged,
-//! resized, added and taken away, and nothing is final before Apply. This is
-//! the only place where widgets move.
-
 mod drag;
 mod hidden;
 mod row;
 mod widgets;
 
 use crate::{
+    app,
     arrange::hidden::Hidden,
     config::{self, Config, Slot},
     desk::layout::{self, Area, Spot},
     desk::looks,
-    desk::{self, Desk, Open},
+    desk::{
+        self, Desk, Open, background,
+        x11::{self, Role},
+    },
     packages,
     tile::Tile,
     ui::{self, Colors, icon},
 };
 use gpui::{
     AnyElement, App, Bounds, Context, CursorStyle, DispatchPhase, Entity, FocusHandle,
-    KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div,
-    layer_shell::*, prelude::*, px, rgb,
+    KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point, RenderImage,
+    SharedString, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
+    canvas, div, img, layer_shell::*, prelude::*, px, rgb,
 };
 use std::{
     collections::{HashMap, HashSet},
+    sync::Arc,
     time::{Duration, Instant},
 };
 use trilith_runtime::manifest::Size;
 
-/// The most a widget in the row at the bottom takes up.
 const PREVIEW: (f32, f32) = (240., 112.);
 const BETWEEN: f32 = 28.;
-/// How long widgets are both in their own windows and in ours when one takes
-/// over from the other.
 const HANDOVER: Duration = Duration::from_millis(400);
-/// The line above the looks of a widget.
 const HEADER: f32 = 44.;
 const PADDING: f32 = 24.;
-/// Room for the arrow on either side of the row.
 const ARROW: f32 = 44.;
 
-/// What there is to go back to.
 pub struct Arranging {
     pub before: Config,
     pub history: Vec<Config>,
-    /// Widgets that were taken away, still running in case they come back.
     pub aside: HashMap<String, (Slot, Open)>,
 }
 
-/// A corner that is held to resize.
 #[derive(Clone, Copy, PartialEq)]
 struct Corner {
     right: bool,
@@ -76,16 +69,13 @@ const CORNERS: [Corner; 4] = [
 ];
 
 enum Hold {
-    /// Where in the widget the pointer has it, and where it would land.
     Move {
         grip: (f32, f32),
         spot: Option<Spot>,
     },
     Resize {
         corner: Corner,
-        /// The corner across, which stays.
         fixed: (f32, f32),
-        /// From the corner to the pointer.
         grip: (f32, f32),
     },
 }
@@ -93,50 +83,37 @@ enum Hold {
 struct Drag {
     instance: String,
     hold: Hold,
-    /// The desktop before it.
     before: Config,
 }
 
 enum Target {
-    /// A place in the row.
     Offer(usize),
-    /// A widget on the desktop.
     Widget(String),
 }
 
-/// Something that was pressed but not dragged yet.
 struct Pressed {
     target: Target,
     at: (f32, f32),
     grip: (f32, f32),
 }
 
-/// What the row has on offer.
 #[derive(Clone, PartialEq)]
 enum Shelf {
-    /// Everything that is installed.
     Widgets,
-    /// The designs and styles of one widget, to be added or for the one on the
-    /// desktop that is selected.
     Looks {
         id: String,
         instance: Option<String>,
     },
 }
 
-/// A widget that can be added, with the look it would have.
 struct Offer {
     slot: Slot,
     name: String,
-    /// Said below the name.
     about: String,
     size: Size,
     scale: f32,
-    /// None until it comes into view.
     tile: Option<Entity<Tile>>,
-    /// It couldn't be shown, so there is no use in trying again.
     broken: bool,
-    /// From 0 to 1 while it appears.
     seen: f32,
 }
 
@@ -150,20 +127,19 @@ struct Arrange {
     screen: (f32, f32),
     shelf: Shelf,
     offers: Vec<Offer>,
-    /// The first widget in the row.
     first: usize,
-    /// How far the row has slid out of the way, and whether it should.
     away: f32,
     folded: bool,
     drag: Option<Drag>,
     pressed: Option<Pressed>,
     hovered: Option<String>,
-    /// Left, top, width and height on the way to where things belong.
     shown: HashMap<String, [f32; 4]>,
     landing: Option<[f32; 4]>,
     last: Option<Instant>,
     focus: FocusHandle,
     hidden: Option<Hidden>,
+    covers: bool,
+    cover: Option<Arc<RenderImage>>,
     done: bool,
 }
 
@@ -171,8 +147,6 @@ pub fn open(cx: &mut App) {
     open_with(None, cx);
 }
 
-/// Also puts a widget on the desktop, close to where its slot says. It only
-/// stays after Apply, like everything else.
 pub fn open_with(new: Option<Slot>, cx: &mut App) {
     let desk = cx.global::<Desk>();
     if desk.arranging.is_some() || desk.leaving {
@@ -189,37 +163,59 @@ pub fn open_with(new: Option<Slot>, cx: &mut App) {
         desk::add_near(slot, cx);
     }
     let hiding = cx.background_executor().spawn(async {
-        Hidden::new()
-            .inspect_err(|error| eprintln!("trilith: other windows stay: {error:#}"))
-            .ok()
+        let hidden = Hidden::new();
+        let covers = match x11::get() {
+            Some(x11) => !x11.is_composited(),
+            None => hidden.is_none(),
+        };
+        let cover = covers
+            .then(|| {
+                let (path, _) = background::current()?;
+                app::picture(&path).ok().map(Arc::new)
+            })
+            .flatten();
+        (hidden, covers, cover)
     });
     cx.spawn(async move |cx| {
-        let hidden = hiding.await;
+        let (hidden, covers, cover) = hiding.await;
         let opened = cx.update(|cx| {
+            let on_x11 = x11::get().and_then(|x11| Some((x11, x11.free(cx)?)));
             let options = WindowOptions {
                 titlebar: None,
-                // As large as the anchors say.
-                window_bounds: Some(WindowBounds::Windowed(Bounds::default())),
+                window_bounds: Some(WindowBounds::Windowed(
+                    on_x11.map_or_else(Bounds::default, |(_, free)| free),
+                )),
                 app_id: Some("dev.megalith.Trilith".into()),
                 window_background: WindowBackgroundAppearance::Transparent,
-                kind: WindowKind::LayerShell(LayerShellOptions {
-                    namespace: "dock".into(),
-                    // With the others gone the desktop is in front, and what
-                    // opens now goes on top of it as usual.
-                    layer: if hidden.is_some() {
-                        Layer::Bottom
-                    } else {
-                        Layer::Top
-                    },
-                    // The same part of the screen that single widgets get.
-                    anchor: Anchor::LEFT | Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM,
-                    keyboard_interactivity: KeyboardInteractivity::Exclusive,
-                    ..Default::default()
-                }),
+                kind: if on_x11.is_some() {
+                    WindowKind::PopUp
+                } else {
+                    WindowKind::LayerShell(LayerShellOptions {
+                        namespace: "dock".into(),
+                        layer: if hidden.is_some() {
+                            Layer::Bottom
+                        } else {
+                            Layer::Top
+                        },
+                        anchor: Anchor::LEFT | Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM,
+                        keyboard_interactivity: KeyboardInteractivity::Exclusive,
+                        ..Default::default()
+                    })
+                },
                 ..Default::default()
             };
-            cx.open_window(options, |window, cx| {
-                let view = cx.new(|cx| Arrange::new(hidden, cx));
+            cx.open_window(options, move |window, cx| {
+                if let Some((x11, free)) = on_x11 {
+                    x11.settle(window, Role::Desktop, free);
+                    if let Some(hidden) = &hidden {
+                        hidden.begin(window, cx);
+                    }
+                }
+                let view = cx.new(|cx| Arrange {
+                    covers,
+                    cover,
+                    ..Arrange::new(hidden, cx)
+                });
                 view.read(cx).focus.clone().focus(window, cx);
                 view
             })
@@ -230,9 +226,9 @@ pub fn open_with(new: Option<Slot>, cx: &mut App) {
                 let _ = window.update(cx, |_, window, cx| {
                     window
                         .spawn(cx, async move |cx| {
-                            // It is on screen a moment after it has drawn, and
-                            // compositors like to fade it in. Two of the same
-                            // look like one, but none would be a flash.
+                            /* Compositors fade new windows in. Closing the old
+                            ones right away would make the widgets flicker. A
+                            timer, I know. It works. */
                             cx.background_executor().timer(HANDOVER).await;
                             let _ = cx.update(|_, cx| close_windows(cx));
                         })
@@ -248,10 +244,8 @@ pub fn open_with(new: Option<Slot>, cx: &mut App) {
     .detach();
 }
 
-/// Closes the windows widgets have to themselves.
 fn close_windows(cx: &mut App) {
     let desk = cx.global_mut::<Desk>();
-    // People can be quick to leave.
     if desk.arranging.is_none() {
         return;
     }
@@ -265,7 +259,6 @@ fn close_windows(cx: &mut App) {
     }
 }
 
-/// The name of a new widget, which nothing had since arranging began.
 pub fn new_name(id: &str, desk: &Desk) -> String {
     let mut taken = HashSet::new();
     let arranging = desk.arranging.iter();
@@ -296,7 +289,7 @@ fn frame(area: &Area) -> [f32; 4] {
     ]
 }
 
-/// Moves `now` closer to `target`. Returns whether it has yet to arrive.
+/// Returns whether it has yet to arrive.
 fn ease(now: &mut f32, target: f32, seconds: f32) -> bool {
     *now += (target - *now) * (1. - (-18. * seconds).exp());
     if (target - *now).abs() < 0.3 {
@@ -330,6 +323,8 @@ impl Arrange {
             last: None,
             focus: cx.focus_handle(),
             hidden,
+            covers: false,
+            cover: None,
             done: false,
         }
     }
@@ -339,7 +334,6 @@ impl Arrange {
         Some(desk.area(desk.slot(instance)?, self.screen))
     }
 
-    /// Remembers `before` if anything is different now.
     fn remember(&self, before: Config, cx: &mut App) {
         let desk = cx.global_mut::<Desk>();
         if desk.config != before
@@ -374,7 +368,6 @@ impl Arrange {
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.drag = None;
         if let Some(now) = &cx.global::<Desk>().arranging {
-            // Someone may have changed the file meanwhile.
             let before = Config::load().unwrap_or_else(|_| now.before.clone());
             desk::apply(before, cx);
         }
@@ -389,10 +382,12 @@ impl Arrange {
         self.leave(window, cx);
     }
 
-    /// Gives every widget its own window again, then the screen back.
     fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.done, true) {
             return;
+        }
+        if let Some(hidden) = &self.hidden {
+            hidden.before_end();
         }
         let desk = cx.global_mut::<Desk>();
         desk.arranging = None;
@@ -402,7 +397,6 @@ impl Arrange {
         }
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            // Until they have drawn something and the row has slid out.
             cx.background_executor().timer(HANDOVER).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Some(hidden) = this.hidden.take() {
@@ -412,7 +406,6 @@ impl Arrange {
                 }
                 window.remove_window();
             });
-            // Not through the window, which is gone.
             let app: &mut gpui::AsyncApp = cx;
             app.update(|cx| cx.global_mut::<Desk>().leaving = false);
         })
@@ -450,8 +443,8 @@ impl Render for Arrange {
         if self.screen != screen {
             self.screen = screen;
             self.first = 0;
-            // The first size isn't the final one. Nothing should fly from where
-            // it would have been.
+            /* The first size isn't the final one, and widgets would animate
+            from their places in it. */
             self.shown.clear();
         }
         self.load_next(cx);
@@ -474,8 +467,6 @@ impl Render for Arrange {
             .into_iter()
             .filter_map(|frame| self.widget(frame, colors, cx))
             .collect();
-        // While something is dragged all of it is out of the way. When it is
-        // folded the buttons stay, as far from the edge as the row was.
         let gone = self.drag.is_some() || self.done;
         let hidden = self.away / 300.;
         let header = if self.shelf == Shelf::Widgets {
@@ -483,7 +474,6 @@ impl Render for Arrange {
         } else {
             HEADER - 8.
         };
-        // The names below the pictures, and the border.
         let row_height = PREVIEW.1 + 2. * PADDING + 50. + header;
         let dock = div()
             .absolute()
@@ -533,6 +523,17 @@ impl Render for Arrange {
                     }
                 }),
             )
+            .when(self.covers, |desktop| {
+                desktop
+                    .bg(rgb(0x1c1e22))
+                    .children(self.cover.clone().map(|picture| {
+                        img(picture)
+                            .absolute()
+                            .inset_0()
+                            .size_full()
+                            .object_fit(ObjectFit::Cover)
+                    }))
+            })
             .child(pointer.absolute().size_full())
             .children(landing)
             .children(widgets)

@@ -1,5 +1,3 @@
-//! Round and drawn things.
-
 use super::*;
 
 pub(super) fn on_circle(center: Point<Pixels>, radius: f32, turn: f32) -> Point<Pixels> {
@@ -15,7 +13,6 @@ pub(super) fn circle(path: &mut PathBuilder, center: Point<Pixels>, radius: f32)
     path.close();
 }
 
-/// A pie that is `level` full.
 pub(super) fn disc(level: f32, fill: Hsla, track: Hsla) -> impl IntoElement {
     canvas(
         |_, _, _| (),
@@ -61,7 +58,8 @@ pub(super) fn arc(level: f32, scale: f32, fill: Hsla, track: Hsla) -> impl IntoE
             if let Ok(path) = back.build() {
                 window.paint_path(path, track);
             }
-            // A full turn ends where it starts, which would draw nothing.
+            /* The start and the end of a full arc are the same point, which
+            draws nothing. */
             let level = level.min(0.999);
             let mut front = PathBuilder::stroke(px(thick));
             front.move_to(on_circle(bounds.center(), radius, 0.));

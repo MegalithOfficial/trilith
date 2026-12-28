@@ -1,5 +1,3 @@
-//! Draws one widget, with its style or as its design wants.
-
 mod draw;
 pub mod icons;
 pub mod scene;
@@ -26,26 +24,20 @@ use trilith_runtime::{
     view::{Part, Role, Tone},
 };
 
-/// One widget on screen.
 pub struct Tile {
-    /// What it is called on the desktop, where it has a window to itself that it
-    /// can blur and round off. None in `trilith dev`.
+    /// None in `trilith dev`.
     pub instance: Option<String>,
     pub widget: Widget,
     state: State,
     pub size: Size,
     pub style: Style,
     pub around: Surroundings,
-    /// Below 1 for a smaller picture of it.
     pub scale: f32,
     field: Option<Entity<TextInput>>,
     pub stage: Entity<Stage>,
-    /// Those the widget brings along.
     pub icons: Icons,
     speed: f32,
-    /// How often its animations were asked for again.
     replays: usize,
-    /// Whether a style has something to animate in it.
     moves: bool,
     _watching: Task<()>,
 }
@@ -87,7 +79,6 @@ impl Tile {
         cx.notify();
     }
 
-    /// Below 1 is slow motion.
     pub fn set_speed(&mut self, speed: f32, cx: &mut Context<Self>) {
         if self.speed != speed {
             self.speed = speed;
@@ -111,15 +102,12 @@ impl Tile {
         }
     }
 
-    /// Draws again whenever the widget has something new.
     fn watch(widget: &Widget, cx: &mut Context<Self>) -> Task<()> {
         let mut state = widget.state();
         cx.spawn(async move |this, cx| {
             loop {
                 let now = state.borrow_and_update().clone();
                 let update = this.update(cx, |this: &mut Tile, cx| {
-                    // A widget that starts again keeps its last picture until
-                    // it has a new one.
                     if this.state != now && now != State::Loading {
                         this.state = now;
                         cx.notify();
@@ -132,14 +120,12 @@ impl Tile {
         })
     }
 
-    /// Puts another widget in this one's place.
     pub fn replace(&mut self, widget: Widget, cx: &mut Context<Self>) {
         self._watching = Self::watch(&widget, cx);
         self.widget = widget;
     }
 
-    /// The text field outlives the views it appears in, or typing would stop
-    /// at every redraw.
+    /// Kept across redraws, or typing would lose focus.
     fn field(
         &mut self,
         tree: &trilith_runtime::Tree,
@@ -166,7 +152,6 @@ impl Tile {
 
 impl Render for Tile {
     fn render(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // While the desktop is being arranged it shares a window with others.
         let alone = self.instance.clone().filter(|_| {
             let root = window.root::<Tile>().flatten();
             root.is_some_and(|root| root == cx.entity())
@@ -211,7 +196,6 @@ impl Tile {
             State::Stopped(reason) => Arc::new(stopped(reason)),
         };
         if alone {
-            // A design may have been here before.
             window.set_background_appearance(if self.style.tile.blur {
                 WindowBackgroundAppearance::Blurred
             } else {
@@ -238,7 +222,7 @@ impl Tile {
             picture: &|id| desk.runtime.pictures().get(id),
             icons: &self.icons,
             field: field.map(|field| field.into_any_element()),
-            // Parts with new ids start from the beginning.
+            // GPUI restarts an animation when its id changes.
             next: self.replays * 10_000,
             speed: self.speed,
             grows: self.replays > 0,
@@ -251,7 +235,6 @@ impl Tile {
     }
 }
 
-/// What to show in place of a widget that crashed too often.
 fn stopped(reason: String) -> trilith_runtime::Tree {
     use trilith_runtime::{
         Node, Tree,

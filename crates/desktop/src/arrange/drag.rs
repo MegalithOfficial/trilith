@@ -1,5 +1,3 @@
-//! Moves and resizes what is held.
-
 use super::*;
 
 impl Arrange {
@@ -48,7 +46,6 @@ impl Arrange {
         cx.notify();
     }
 
-    /// Takes a new widget out of the row.
     pub(super) fn take_out(
         &mut self,
         index: usize,
@@ -66,7 +63,6 @@ impl Arrange {
             size: Some(offer.size.to_string()),
             ..offer.slot.clone()
         });
-        // It grows out of the picture, held at the same point.
         let held = (grip.0 / offer.scale, grip.1 / offer.scale);
         let (width, height) = (config::width(offer.size), config::height(offer.size));
         self.shown.insert(
@@ -108,7 +104,6 @@ impl Arrange {
         }
         let screen = self.screen;
         let Some(drag) = &mut self.drag else {
-            // The corners to hold are partly outside.
             const EDGE: f32 = 13.;
             let desk = cx.global::<Desk>();
             let under = desk.config.widgets.iter().rev().find(|slot| {
@@ -199,7 +194,6 @@ impl Arrange {
             Hold::Move {
                 spot: Some(spot), ..
             } => self.edit(&drag.instance, cx, |slot| (slot.x, slot.y) = spot),
-            // There is no room here.
             Hold::Move { spot: None, .. } => desk::apply(drag.before.clone(), cx),
             Hold::Resize { .. } => {}
         }

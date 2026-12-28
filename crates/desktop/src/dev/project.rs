@@ -1,12 +1,8 @@
-//! What is being worked on.
-
 use super::*;
 use crate::packages::bundle::{self, Kind};
 
-/// What to show and where it comes from.
 #[derive(Clone, Default)]
 pub struct Project {
-    /// Compiled and watched when it is source code, or else as installed.
     pub(super) widget: PathBuf,
     pub(super) design: Option<PathBuf>,
     pub(super) style: Option<PathBuf>,
@@ -76,8 +72,6 @@ impl Project {
         Ok(project)
     }
 
-    /// The widget, design or style in `folder`. A style is shown on a widget
-    /// that is installed.
     pub fn open(folder: &Path) -> Result<Self> {
         let folder = folder.to_str().context("the folder has an unusual name")?;
         if !Path::new(folder).join("style.toml").exists() {
@@ -103,7 +97,6 @@ impl Project {
         own.unwrap_or(&self.widget)
     }
 
-    /// The widget a design draws: a folder around it, or an installed one.
     fn widget_of(design: &Path) -> Result<PathBuf> {
         let wanted = DesignManifest::read(&design.join("design.toml"))?.widget;
         let around = design.ancestors().skip(1).find(|folder| {

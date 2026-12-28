@@ -1,14 +1,11 @@
-//! Lines and shapes, and parts of them.
-
 use super::*;
 
-/// A rectangle with round corners as a path.
 pub(super) fn outline(block: &Block) -> Vec<Step> {
     let (l, t) = (block.left, block.top);
     let (r, b) = (l + block.width, t + block.height);
     let radius = &block.radius;
     let at = |x, y| wire::Point { x, y };
-    // How far the handles of a curve reach to look like a quarter circle.
+    // The usual constant for a quarter circle as a Bézier curve.
     let k = 1. - 0.5523;
     let (a, c, d, e) = (
         radius.top_left,
@@ -106,7 +103,6 @@ pub(super) fn line(steps: &[Step], place: &Placed, stroke: &Stroke, window: &mut
     }
 }
 
-/// The first `part` of a path by length, in straight pieces.
 pub(super) fn start_of(steps: &[Step], part: f32) -> Vec<Vec<(f32, f32)>> {
     const PIECES: usize = 20;
     let mut lines: Vec<Vec<(f32, f32)>> = Vec::new();

@@ -1,6 +1,3 @@
-//! What a window has around it when it draws that itself: a shadow, round
-//! corners and edges to drag.
-
 use crate::ui::Colors;
 use gpui::{
     AnyElement, Bounds, BoxShadow, CursorStyle, Decorations, HitboxBehavior, MouseButton, Pixels,
@@ -20,7 +17,6 @@ pub fn frame(content: impl IntoElement, colors: Colors, window: &mut Window) -> 
         window.set_client_inset(px(0.));
         return body.into_any_element();
     };
-    // Against an edge of the screen there is nothing to see or to grab.
     let inset = if tiling.is_tiled() { px(0.) } else { SHADOW };
     window.set_client_inset(inset);
     if tiling.is_tiled() {
@@ -70,9 +66,7 @@ fn cursor(edge: ResizeEdge) -> CursorStyle {
     }
 }
 
-/// Which edge of the window is at `at`, if any.
 fn edge(at: Point<Pixels>, size: Size<Pixels>) -> Option<ResizeEdge> {
-    // Corners are easier to get hold of than they look.
     let near = |distance: Pixels| distance < SHADOW * 2.;
     let on = |distance: Pixels| distance < SHADOW;
     let (left, right) = (at.x, size.width - at.x);

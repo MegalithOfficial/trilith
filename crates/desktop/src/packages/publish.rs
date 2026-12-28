@@ -1,5 +1,3 @@
-//! `trilith pack`: makes the files that go into a release.
-
 use crate::packages::{
     build,
     bundle::{self, Bundle, Kind},
@@ -8,7 +6,6 @@ use crate::packages::{
 use anyhow::{Context, Result, ensure};
 use std::path::Path;
 
-/// Packs `folders` into the folder `place`.
 pub fn pack(folders: &[impl AsRef<Path>], place: &Path) -> Result<()> {
     std::fs::create_dir_all(place)?;
     let mut index = Index::default();
@@ -58,7 +55,6 @@ fn one(folder: &Path, place: &Path) -> Result<Entry> {
     let bytes = bytes?;
     let folder = folder.canonicalize()?;
     let name = folder.file_name().unwrap_or_default().to_string_lossy();
-    // The same checks as for people who install it.
     let bundle = Bundle::read(&bytes, &name)?;
     let id = bundle.id().to_owned();
     let stem = match bundle.widget() {

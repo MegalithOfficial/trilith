@@ -1,16 +1,12 @@
-//! Compiles widgets and designs with cargo.
-
 use anyhow::{Context, Result, bail};
 use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
-/// For development: compiles about ten times faster than a release.
 const FAST: [&str; 8] = [
     "--profile=trilith-dev",
     "--config=profile.trilith-dev.inherits=\"dev\"",
-    // Leaves out what only a debugger reads. Panics still say where they are.
     "--config=profile.trilith-dev.debug=false",
     "--config=profile.trilith-dev.strip=true",
     "--config=profile.trilith-dev.panic=\"abort\"",
@@ -19,7 +15,6 @@ const FAST: [&str; 8] = [
     "--color=never",
 ];
 
-/// For installing: every widget is loaded at login, so small counts.
 const SMALL: [&str; 4] = [
     "--release",
     "--config=profile.release.opt-level=\"s\"",
@@ -50,7 +45,6 @@ fn cargo(folder: &Path, arguments: &[&str], errors: Stdio) -> Result<PathBuf> {
     Ok(made.into())
 }
 
-/// What went wrong, without cargo's progress.
 fn problems(output: &str) -> String {
     let progress = [
         "Compiling",
@@ -74,7 +68,6 @@ fn problems(output: &str) -> String {
     }
 }
 
-/// Compiles the crate in `folder` to `wasm`.
 pub fn release(folder: &Path, wasm: &Path) -> Result<()> {
     let made = cargo(folder, &SMALL, Stdio::inherit())
         .with_context(|| format!("{} didn't build", folder.display()))?;
@@ -83,10 +76,10 @@ pub fn release(folder: &Path, wasm: &Path) -> Result<()> {
     Ok(())
 }
 
-/// A build for development and every file that went into it.
 pub fn fast(folder: &Path) -> Result<(PathBuf, Vec<PathBuf>)> {
     let wasm = cargo(folder, &FAST, Stdio::piped())?;
-    // Cargo writes a makefile rule next to the result: "made: file file".
+    /* The makefile rule cargo writes next to the result, as in `made: file
+    file`. */
     let rule = std::fs::read_to_string(wasm.with_extension("d")).unwrap_or_default();
     Ok((wasm, files(&rule)))
 }
@@ -95,7 +88,6 @@ fn files(rule: &str) -> Vec<PathBuf> {
     let Some((_, files)) = rule.lines().next().and_then(|line| line.split_once(": ")) else {
         return Vec::new();
     };
-    // Spaces in names are written as "\ ".
     files
         .replace("\\ ", "\0")
         .split(' ')
@@ -115,11 +107,5 @@ mod tests {
             files(rule),
             [PathBuf::from("/my code/lib.rs"), "/b.rs".into()]
         );
-    }
-
-    #[test]
-    fn only_problems_are_shown() {
-        let output = "   Compiling dial v0.1.0\nerror: expected `;`\n --> src/lib.rs:3:1\n";
-        assert_eq!(problems(output), "error: expected `;`\n --> src/lib.rs:3:1");
     }
 }

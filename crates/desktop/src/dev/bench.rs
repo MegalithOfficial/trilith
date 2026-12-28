@@ -1,5 +1,3 @@
-//! The window that shows the widget.
-
 use super::*;
 
 pub(super) const STYLES: [&str; 3] = ["glass", "blocks", "ink"];
@@ -8,14 +6,11 @@ pub(super) enum Status {
     Building,
     Ready(String),
     Failed(SharedString),
-    /// It was built, but went wrong while running.
     Crashed(SharedString),
 }
 
-/// The window with one tile for every size.
 pub struct Bench {
     pub(super) project: Project,
-    /// What its instances are called before their size.
     prefix: &'static str,
     pub(super) runtime: Arc<Runtime>,
     pub(super) package: Option<Package>,
@@ -27,11 +22,9 @@ pub struct Bench {
     pub(super) dark: bool,
     pub(super) wallpaper: Option<PathBuf>,
     pub(super) focus: FocusHandle,
-    /// Compiler messages only line up in one of these.
     pub(super) mono: SharedString,
 }
 
-/// The system's font for code.
 pub(super) fn mono() -> Option<String> {
     let found = Command::new("fc-match")
         .args(["-f", "%{family[0]}", "monospace"])
@@ -43,8 +36,6 @@ pub(super) fn mono() -> Option<String> {
 }
 
 impl Bench {
-    /// Starts to build and watch `project`, until it is dropped. `around` is
-    /// the colours of the wallpaper and whether it is dark.
     pub fn new(
         project: Project,
         prefix: &'static str,
@@ -93,7 +84,7 @@ impl Bench {
             slow: false,
             palette: around.0,
             dark: around.1,
-            wallpaper: wallpaper::current().map(|(path, _)| path),
+            wallpaper: background::current().map(|(path, _)| path),
             focus,
             mono: mono().unwrap_or_else(|| "DejaVu Sans Mono".into()).into(),
         }
@@ -138,7 +129,6 @@ impl Bench {
         Ok(settings)
     }
 
-    /// The sizes asked for, or else those the manifest lists.
     fn sizes(&self) -> Vec<Size> {
         match (&self.project.sizes[..], &self.design, &self.package) {
             ([], Some(design), _) => design.manifest.sizes.clone(),
@@ -165,7 +155,6 @@ impl Bench {
             News::Design(design, took) => {
                 self.design = Some(design.clone());
                 self.done(took);
-                // The widget carries on, so what was clicked together stays.
                 for (_, tile) in &self.tiles {
                     tile.read(cx).widget.design(Some(design.clone()));
                 }
@@ -208,8 +197,6 @@ impl Bench {
         Ok(())
     }
 
-    /// Makes one tile for every size. `restart` gives existing ones the new
-    /// widget.
     fn fill(&mut self, restart: bool, cx: &mut Context<Self>) -> Result<()> {
         let Some(package) = self.package.clone() else {
             return Ok(());
@@ -302,7 +289,6 @@ impl Bench {
     }
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // Someone may be typing into the widget.
         if !self.focus.is_focused(window) || event.keystroke.modifiers.modified() {
             return;
         }
@@ -414,7 +400,6 @@ impl Render for Bench {
                         .child(tile.clone()),
                 )
                 .child(
-                    // Readable on any wallpaper.
                     div()
                         .self_start()
                         .px(px(8.))
@@ -439,7 +424,6 @@ impl Render for Bench {
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
-                    // The real wallpaper, as that is what it has to look good on.
                     .children(self.wallpaper.clone().map(|path| {
                         img(path)
                             .absolute()
@@ -463,7 +447,6 @@ impl Render for Bench {
                     .children(problem.map(|problem| {
                         div()
                             .id("problem")
-                            // On top, so that nothing below moves.
                             .absolute()
                             .bottom_0()
                             .left_0()
@@ -480,7 +463,7 @@ impl Render for Bench {
                                 div()
                                     .min_h(px(19.))
                                     .when(bold, |line| line.font_weight(FontWeight::BOLD))
-                                    // Runs of spaces matter in here.
+                                    // Keeps compiler messages aligned.
                                     .child(line.replace(' ', "\u{a0}"))
                             }))
                     })),
@@ -490,7 +473,6 @@ impl Render for Bench {
 }
 
 impl Bench {
-    /// Each size is an instance of its own, named after it.
     pub fn answer(&mut self, instance: &str, event: Event, cx: &mut Context<Self>) {
         let size = instance.strip_prefix(self.prefix).unwrap_or(instance);
         use trilith_runtime::Level;

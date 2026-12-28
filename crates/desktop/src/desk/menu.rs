@@ -1,18 +1,18 @@
-//! The menu a right click on a widget opens. What is chosen shows at once and
-//! the menu stays, so that people can look around.
-
 use crate::{
     app, arrange,
     config::Value,
-    desk::{self, Desk, looks},
+    desk::{
+        self, Desk, looks,
+        x11::{self, Role},
+    },
     packages,
     ui::input::TextInput,
     ui::{self, Colors, icon},
 };
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, Pixels, Point,
-    SharedString, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div,
-    point,
+    SharedString, Subscription, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowDecorations, WindowKind, WindowOptions, div, point,
     popup::{PopupAnchor, PopupConstraintAdjustment, PopupGravity, PopupOptions},
     prelude::*,
     px, size,
@@ -27,20 +27,16 @@ const PADDING: f32 = 6.;
 enum Act {
     Design(String),
     Style(String),
-    /// Use this style for every widget that has none of its own.
     Everywhere(String),
     Toggle(String, bool),
     More,
-    /// Move, resize, add and remove widgets.
     Arrange,
     Remove,
 }
 
 enum Row {
     Heading(SharedString),
-    /// One of several.
     Choice(SharedString, bool, Act),
-    /// One that would be larger than the space around the widget.
     TooLarge(SharedString),
     Toggle(SharedString, bool, Act),
     Field(SharedString, Entity<TextInput>),
@@ -70,46 +66,72 @@ impl Row {
 
 struct Menu {
     instance: String,
-    /// What the arrow keys are on.
     chosen: Option<Act>,
     flipped: Option<String>,
     fields: Vec<(String, SharedString, Entity<TextInput>)>,
     focus: FocusHandle,
+    /// X11 popups aren't dismissed by clicks elsewhere, so there it closes when
+    /// it loses focus.
+    leaving: Option<Subscription>,
 }
 
-/// Opens the menu of a widget at `position` in its window.
 pub fn open(instance: &str, position: Point<Pixels>, window: &mut Window, cx: &mut App) {
     desk::close_menu(cx);
     let menu = cx.new(|cx| Menu::new(instance, cx));
     let height = menu.read(cx).height(cx);
+    let on_x11 = x11::get().and_then(|x11| {
+        let free = x11.free(cx)?;
+        let size = size(px(WIDTH), px(height).min(free.size.height));
+        let corner = window.bounds().origin + position;
+        let origin = point(
+            corner.x.min(free.right() - size.width).max(free.left()),
+            corner.y.min(free.bottom() - size.height).max(free.top()),
+        );
+        Some((x11, Bounds::new(origin, size)))
+    });
     let options = WindowOptions {
         titlebar: None,
-        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-            point(px(0.), px(0.)),
-            size(px(WIDTH), px(height)),
+        window_bounds: Some(WindowBounds::Windowed(on_x11.map_or_else(
+            || Bounds::new(point(px(0.), px(0.)), size(px(WIDTH), px(height))),
+            |(_, bounds)| bounds,
         ))),
+        window_decorations: Some(WindowDecorations::Client),
         window_background: WindowBackgroundAppearance::Transparent,
-        kind: WindowKind::AnchoredPopup(PopupOptions {
-            parent: window.window_handle(),
-            anchor_rect: Bounds::new(position, size(px(1.), px(1.))),
-            anchor: PopupAnchor::BottomRight,
-            gravity: PopupGravity::BottomRight,
-            constraint_adjustment: PopupConstraintAdjustment::FLIP_X
-                | PopupConstraintAdjustment::SLIDE_X
-                | PopupConstraintAdjustment::SLIDE_Y
-                | PopupConstraintAdjustment::RESIZE_Y,
-            offset: Point::default(),
-            grab: true,
-        }),
+        kind: if on_x11.is_some() {
+            WindowKind::PopUp
+        } else {
+            WindowKind::AnchoredPopup(PopupOptions {
+                parent: window.window_handle(),
+                anchor_rect: Bounds::new(position, size(px(1.), px(1.))),
+                anchor: PopupAnchor::BottomRight,
+                gravity: PopupGravity::BottomRight,
+                constraint_adjustment: PopupConstraintAdjustment::FLIP_X
+                    | PopupConstraintAdjustment::SLIDE_X
+                    | PopupConstraintAdjustment::SLIDE_Y
+                    | PopupConstraintAdjustment::RESIZE_Y,
+                offset: Point::default(),
+                grab: true,
+            })
+        },
         ..Default::default()
     };
     let opened = cx.open_window(options, move |window, cx| {
         menu.read(cx).focus.clone().focus(window, cx);
+        if let Some((x11, bounds)) = on_x11 {
+            x11.settle(window, Role::Menu, bounds);
+            window.activate_window();
+            menu.update(cx, |menu, cx| {
+                menu.leaving = Some(cx.observe_window_activation(window, |_, window, cx| {
+                    if !window.is_window_active() {
+                        cx.defer(desk::close_menu);
+                    }
+                }));
+            });
+        }
         menu
     });
     cx.spawn(async move |cx| match opened.await {
         Ok(window) => cx.update(|cx| {
-            // A second click may have been quicker.
             desk::close_menu(cx);
             cx.global_mut::<Desk>().menu = Some(window.into());
         }),
@@ -126,6 +148,7 @@ impl Menu {
             flipped: None,
             fields: Vec::new(),
             focus: cx.focus_handle(),
+            leaving: None,
         };
         let Some(manifest) = cx.global::<Desk>().manifest(instance) else {
             return menu;
@@ -147,7 +170,6 @@ impl Menu {
         menu
     }
 
-    /// What a setting is at the moment.
     fn setting(&self, name: &str, cx: &App) -> Option<Setting> {
         let desk = cx.global::<Desk>();
         looks::setting(
@@ -231,7 +253,6 @@ impl Menu {
 
     fn height(&self, cx: &App) -> f32 {
         let rows: f32 = self.rows(cx).iter().map(Row::height).sum();
-        // The border is inside.
         rows + 2. * PADDING + 2.
     }
 
@@ -321,7 +342,6 @@ impl Menu {
             "enter" | "space" => {
                 if let Some(at) = at {
                     self.act(acts[at].clone(), window, cx);
-                    // A switch is now about its other position.
                     self.chosen = self.rows(cx).iter().flat_map(Row::acts).nth(at);
                 }
                 return;
@@ -332,7 +352,6 @@ impl Menu {
         cx.notify();
     }
 
-    /// Something to press.
     fn pressable(
         &self,
         name: impl Into<SharedString>,

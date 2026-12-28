@@ -1,5 +1,3 @@
-//! What is installed.
-
 pub mod build;
 pub mod bundle;
 pub mod install;
@@ -15,22 +13,20 @@ use bundle::Kind;
 use std::path::{Path, PathBuf};
 use trilith_runtime::{DesignManifest, Manifest, manifest::check_id};
 
-/// A style to choose.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub id: String,
     pub name: String,
 }
 
-/// The folders in `place`, those of the user and those that came with Trilith.
-/// The user's go first, in place of others with the same name.
+/// The user's folders go first and replace built-in ones of the same name.
 fn folders(place: &Path) -> Vec<PathBuf> {
     let mut folders: Vec<PathBuf> = Vec::new();
     for root in [Some(data()), shared()].into_iter().flatten() {
         let entries = std::fs::read_dir(root.join(place)).into_iter().flatten();
         for path in entries.flatten().map(|entry| entry.path()) {
             let name = path.file_name().unwrap_or_default();
-            // One with a dot is still being written.
+            // `Bundle::install` unpacks into a folder that starts with a dot.
             let done = path.is_dir() && !name.as_encoded_bytes().starts_with(b".");
             if done && folders.iter().all(|other| other.file_name() != Some(name)) {
                 folders.push(path);
@@ -53,12 +49,10 @@ pub fn widget(id: &str) -> Option<Manifest> {
     Manifest::read(&bundle::find(Kind::Widget, id, None).join("widget.toml")).ok()
 }
 
-/// Whether the user installed this widget, so that it can go again.
 pub fn is_own(id: &str) -> bool {
     bundle::place(Kind::Widget, id, None).exists()
 }
 
-/// The designs that can draw `widget`.
 pub fn designs(widget: &Manifest) -> Vec<DesignManifest> {
     let mut designs: Vec<_> = folders(&Path::new("designs").join(&widget.id))
         .into_iter()
@@ -69,7 +63,6 @@ pub fn designs(widget: &Manifest) -> Vec<DesignManifest> {
     designs
 }
 
-/// The built-in styles, then people's own.
 pub fn styles() -> Vec<Entry> {
     let mut styles: Vec<_> = style::built_in()
         .map(|(id, name)| Entry {
@@ -95,16 +88,13 @@ pub fn styles() -> Vec<Entry> {
     styles
 }
 
-/// Deletes a widget and the designs made for it. What it kept stays, in case
-/// it comes back.
+/// Its storage is kept.
 pub fn uninstall(id: &str) -> anyhow::Result<()> {
     remove(Kind::Widget, id, None)?;
     delete(&data().join("designs").join(id))
 }
 
-/// Deletes one thing that is installed. A built-in style is back then.
 pub fn remove(kind: Kind, id: &str, widget: Option<&str>) -> anyhow::Result<()> {
-    // They end up in a path.
     check_id(id)?;
     widget.map(check_id).transpose()?;
     anyhow::ensure!(

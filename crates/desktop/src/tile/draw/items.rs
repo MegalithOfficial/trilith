@@ -1,5 +1,3 @@
-//! Lists and tabs.
-
 use super::*;
 
 impl Draw<'_> {
@@ -136,7 +134,6 @@ impl Draw<'_> {
             }
             Mark::Checkbox(on) => Some(self.checkbox(on)),
         };
-        // Facts only where they don't squeeze the text.
         let facts = if self.width > 500. {
             item.facts.as_slice()
         } else {
@@ -163,7 +160,6 @@ impl Draw<'_> {
                     line.child(
                         div()
                             .flex_none()
-                            // Keeps the gauges of all lines in one column.
                             .when(look.level == Gauge::Pixels, |value| {
                                 value.w(self.px(72.)).text_right()
                             })

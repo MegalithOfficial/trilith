@@ -1,5 +1,3 @@
-//! All built-in icons, to look through and to copy the names of.
-
 use super::*;
 use crate::ui::assets;
 use gpui::{AnyElement, ClipboardItem, FontWeight, svg, uniform_list};
@@ -18,10 +16,8 @@ fn constant(name: &str) -> String {
     format!("Icon::{}", name.replace('-', "_").to_uppercase())
 }
 
-/// The icons that have all words of `wanted` in their name or tags. Names that
-/// start with them go first, then the other names.
 fn find(wanted: &str) -> Vec<&'static str> {
-    // Turkish keyboards have an i of their own.
+    // Lowercasing a Turkish `I` or `İ` doesn't give a plain `i`.
     let wanted = wanted.replace('ı', "i").to_lowercase().replace('_', "-");
     let words: Vec<_> = wanted.split_whitespace().collect();
     let rank = |name: &str, tags: &str| {
@@ -37,7 +33,7 @@ fn find(wanted: &str) -> Vec<&'static str> {
     let mut found: Vec<_> = trilith_icons::tags()
         .filter_map(|(name, tags)| Some((rank(name, tags)?, name)))
         .collect();
-    // Keeps the alphabet within a rank.
+    // The sort is stable, so names stay in alphabetical order within a rank.
     found.sort_by_key(|(rank, _)| *rank);
     found.into_iter().map(|(_, name)| name).collect()
 }

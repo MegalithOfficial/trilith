@@ -1,5 +1,3 @@
-//! Amounts, charts, months and drawings.
-
 use super::*;
 
 impl Draw<'_> {
@@ -17,7 +15,6 @@ impl Draw<'_> {
             .into_any_element()
     }
 
-    /// A row of blocks that stand up as far as the level goes.
     pub(super) fn pixels(&mut self, level: f32, width: f32) -> AnyElement {
         let ink = self.ink();
         let count = ((width / self.scale + 4.) / 14.).floor().max(1.) as usize;
@@ -32,7 +29,6 @@ impl Draw<'_> {
             let lit = level * count as f32;
             row.children((0..count).map(|index| {
                 let part = (lit - index as f32).clamp(0., 1.);
-                // Whole pixels only: they are blocks, not a curve.
                 let height = 4. + (part * 4.).round() * 4.;
                 div().w(px(10. * scale)).h(px(height * scale)).bg(ink)
             }))
@@ -148,7 +144,6 @@ impl Draw<'_> {
                         if !boxed {
                             return text.text_color(ink.alpha(0.66));
                         }
-                        // Days that are over read as filled bars.
                         let text = text.bg(past);
                         let text = if column == 0 || day == 1 {
                             text.rounded_l(radius)

@@ -1,5 +1,3 @@
-//! The icons, built into the program.
-
 use anyhow::Result;
 use gpui::{AssetSource, SharedString};
 use std::borrow::Cow;

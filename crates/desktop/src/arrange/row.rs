@@ -1,9 +1,6 @@
-//! The widgets that can be added, and the buttons above them.
-
 use super::*;
 
 impl Arrange {
-    /// How many widgets from `first` on fit next to each other.
     pub(super) fn fitting<'a>(&self, offers: impl Iterator<Item = &'a Offer>) -> usize {
         let mut left = self.screen.0 - 2. * (PADDING + ARROW) - 32. + BETWEEN;
         let fitting = offers
@@ -21,7 +18,6 @@ impl Arrange {
     }
 
     fn offer(slot: Slot, sizes: &[Size], name: String, about: String) -> Option<Offer> {
-        // The smallest: people drag it larger.
         let size = *sizes
             .iter()
             .min_by_key(|size| u16::from(size.columns) * u16::from(size.rows))?;
@@ -75,7 +71,6 @@ impl Arrange {
             .collect()
     }
 
-    /// Puts something else in the row.
     pub(super) fn show(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
         if self.shelf == shelf {
             return;
@@ -84,7 +79,6 @@ impl Arrange {
             Shelf::Widgets => None,
             Shelf::Looks { id, .. } => Some(id.clone()),
         };
-        // Two clocks have the same looks.
         if of(&self.shelf) != of(&shelf) {
             self.offers = match &shelf {
                 Shelf::Widgets => Self::widgets_on_offer(),
@@ -92,7 +86,6 @@ impl Arrange {
             };
             self.first = 0;
         } else {
-            // The colours may be others.
             for offer in &mut self.offers {
                 offer.tile = None;
             }
@@ -101,7 +94,6 @@ impl Arrange {
         cx.notify();
     }
 
-    /// The widget on the desktop that the row is about.
     pub(super) fn selected(&self) -> Option<String> {
         match &self.shelf {
             Shelf::Looks { instance, .. } => instance.clone(),
@@ -109,7 +101,6 @@ impl Arrange {
         }
     }
 
-    /// Goes back to all widgets if the selected one is gone.
     pub(super) fn check_selection(&mut self, cx: &mut Context<Self>) {
         let gone = self
             .selected()
@@ -119,7 +110,6 @@ impl Arrange {
         }
     }
 
-    /// What a click does, as opposed to dragging.
     pub(super) fn click(&mut self, target: Target, cx: &mut Context<Self>) {
         match target {
             Target::Widget(instance) => {
@@ -144,8 +134,6 @@ impl Arrange {
         }
     }
 
-    /// Gives a widget on the desktop another look. It moves only if it has to
-    /// have another size that doesn't fit where it is.
     fn wear(&mut self, instance: &str, index: usize, cx: &mut Context<Self>) {
         let look = &self.offers[index].slot;
         let desk = cx.global::<Desk>();
@@ -192,12 +180,9 @@ impl Arrange {
         cx.notify();
     }
 
-    /// Stops the widgets that are out of view, and starts one that came into
-    /// it. One at a time, so that nothing stutters.
     pub(super) fn load_next(&mut self, cx: &mut App) {
         let page = self.page();
         let mut started = false;
-        // Looks have the colours they would have on the desktop.
         let slots = &cx.global::<Desk>().config.widgets;
         let selected = self.selected();
         let place = match &self.shelf {
@@ -231,7 +216,6 @@ impl Arrange {
         }
     }
 
-    /// Moves on what appears. Returns whether there is more to come.
     pub(super) fn appear(&mut self, seconds: f32) -> bool {
         let page = self.page();
         let mut moving = false;
@@ -287,7 +271,6 @@ impl Arrange {
                 let offer = &self.offers[index];
                 let (width, height) = (offer.width(), config::height(offer.size) * offer.scale);
                 let on = worn.as_ref().is_some_and(|(design, style)| {
-                    // A design covers up the style.
                     *design == offer.slot.design && (design.is_some() || *style == offer.slot.style)
                 });
                 let picture = div()
@@ -368,7 +351,6 @@ impl Arrange {
             .into_any_element()
     }
 
-    /// Which widget the looks are of, and the way back to all widgets.
     fn header(&self, colors: Colors, cx: &mut Context<Self>) -> Option<AnyElement> {
         let Shelf::Looks { id, instance } = &self.shelf else {
             return None;
@@ -417,7 +399,6 @@ impl Arrange {
         )
     }
 
-    /// Notices a press on a widget in the row, and where on it.
     pub(super) fn grip(&self, index: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.weak_entity();
         canvas(

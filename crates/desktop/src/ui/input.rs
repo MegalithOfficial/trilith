@@ -74,7 +74,8 @@ impl TextInput {
         }
         self.reset(window, cx);
         if let Some(submit) = self.on_submit.clone() {
-            // Later, because the widget may want to update this field.
+            /* The callback may update this field, which GPUI doesn't allow
+            during its own update. */
             cx.defer(move |cx| submit(text, cx));
         }
     }

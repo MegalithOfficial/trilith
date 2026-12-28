@@ -1,5 +1,3 @@
-//! `trilith install`.
-
 use crate::{
     config,
     packages::{
@@ -12,7 +10,6 @@ use anyhow::Result;
 use std::path::Path;
 use trilith_runtime::{DesignManifest, Manifest, manifest::Permissions};
 
-/// Adds the widget, design or style in `folder` to the ones that can be used.
 pub fn install(folder: &Path) -> Result<()> {
     if folder.is_file() {
         let name = folder.file_stem().unwrap_or_default().to_string_lossy();
@@ -52,7 +49,6 @@ pub fn install(folder: &Path) -> Result<()> {
     build::release(folder, &place.join("widget.wasm"))?;
     std::fs::copy(folder.join("widget.toml"), place.join("widget.toml"))?;
     copy(folder, &place, &["icons"])?;
-    // It isn't what someone published any more.
     let _ = std::fs::remove_file(place.join("origin.toml"));
     println!("Installed {}.", manifest.name);
     say(&manifest.permissions);

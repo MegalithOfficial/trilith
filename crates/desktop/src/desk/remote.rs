@@ -1,5 +1,3 @@
-//! Lets a second `trilith` tell the one that is running what to do.
-
 use anyhow::{Context, Result, bail};
 use std::{
     io::{ErrorKind, Read, Write},
@@ -8,10 +6,11 @@ use std::{
     time::Duration,
 };
 
-/// One for each desktop session.
 fn path() -> Result<PathBuf> {
     let folder = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR isn't set")?;
-    let session = std::env::var("WAYLAND_DISPLAY").unwrap_or_default();
+    let session = std::env::var("WAYLAND_DISPLAY")
+        .or_else(|_| std::env::var("DISPLAY"))
+        .unwrap_or_default();
     let session = session.replace('/', "-");
     Ok(PathBuf::from(folder).join(format!("trilith-{session}.sock")))
 }
@@ -21,7 +20,6 @@ pub fn send(command: &str) -> Result<()> {
     Ok(stream.write_all(command.as_bytes())?)
 }
 
-/// Fails when Trilith is running already.
 pub fn listen() -> Result<async_channel::Receiver<String>> {
     let path = path()?;
     let listener = match UnixListener::bind(&path) {
@@ -29,7 +27,7 @@ pub fn listen() -> Result<async_channel::Receiver<String>> {
             if UnixStream::connect(&path).is_ok() {
                 bail!("Trilith is running already");
             }
-            // Left behind by one that didn't end well.
+            // Nobody listens on it, so it is left from an earlier run.
             std::fs::remove_file(&path)?;
             UnixListener::bind(&path)?
         }

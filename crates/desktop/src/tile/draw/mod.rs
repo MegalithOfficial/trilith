@@ -1,5 +1,3 @@
-//! Turns a widget's tree of parts into elements, the way a style says.
-
 mod charts;
 mod items;
 mod shapes;
@@ -24,27 +22,19 @@ use trilith_runtime::{Node, Tree};
 pub type Press = Rc<dyn Fn(Message, &mut Window, &mut App)>;
 
 pub struct Draw<'a> {
-    /// Already as large as `scale` says.
     pub style: &'a Style,
     pub around: Surroundings,
-    /// Below 1 for a smaller picture of the tile.
     pub scale: f32,
-    /// The size of the tile on screen.
     pub width: f32,
     pub height: f32,
     pub press: Press,
     pub picture: &'a dyn Fn(u64) -> Option<Arc<Vec<u8>>>,
-    /// Those the widget brings along.
     pub icons: &'a Icons,
-    /// The text field, when there is one: it lives longer than a view.
     pub field: Option<AnyElement>,
     pub next: usize,
-    /// Below 1 is slow motion.
     pub speed: f32,
-    /// Whether everything that appears grows from nothing.
     pub grows: bool,
     pub moves: bool,
-    /// Width that a hero has to leave for what stands beside it.
     pub beside: f32,
 }
 
@@ -58,14 +48,12 @@ fn icon(name: &str, weight: Weight, size: f32, color: Hsla) -> Svg {
         .text_color(color)
 }
 
-/// Whether text on `color` has to be dark.
 fn is_light(color: Hsla) -> bool {
     let color = color.to_rgb();
     0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b > ON_ACCENT_MIN
 }
 
 impl Draw<'_> {
-    /// A built-in icon as the style wants it, or one of the widget's own.
     fn icon(&self, name: &str, size: f32, color: Hsla) -> Svg {
         match self.icons.get(name) {
             Some(file) => svg()
@@ -77,7 +65,6 @@ impl Draw<'_> {
         }
     }
 
-    /// Pixels of a tile at its full size.
     fn px(&self, length: f32) -> Pixels {
         px(length * self.scale)
     }
@@ -114,8 +101,8 @@ impl Draw<'_> {
         }
     }
 
-    /// Ids follow the order of the parts, so a part keeps its animation while
-    /// the view keeps its shape.
+    /// Ids are the order of the parts. GPUI keeps animations by id, so they
+    /// carry on while the view has the same structure.
     fn id(&mut self, name: &'static str) -> ElementId {
         self.next += 1;
         (name, self.next).into()
@@ -135,7 +122,6 @@ impl Draw<'_> {
             .into_any_element()
     }
 
-    /// Moves smoothly to `value`. A change midway keeps its speed.
     fn animate(
         &mut self,
         value: f32,
@@ -172,7 +158,8 @@ impl Draw<'_> {
             let fill = self.fill(tree.tile.tone);
             match look.gauge {
                 Gauge::Fill | Gauge::Column => {
-                    // GPUI clips to rectangles: the filling needs corners too.
+                    /* GPUI only clips to rectangles, so the filling is rounded
+                    as well. */
                     let (height, radius) = (self.height, look.radius);
                     let bar = div().absolute().left_0().right_0().bottom_0().bg(fill);
                     tile = tile.child(self.animate(level, bar, move |bar, level| {
@@ -191,7 +178,6 @@ impl Draw<'_> {
                         .bottom(px(look.padding))
                         .size(px(size));
                     let track = self.track();
-                    // Only where there is room beside the number.
                     if self.width > self.height * 1.5 {
                         tile = tile.child(self.animate(level, pie, move |pie, level| {
                             pie.child(disc(level, fill, track))
@@ -217,7 +203,6 @@ impl Draw<'_> {
         }
         tile = tile.child(inside);
         if let Some(border) = look.border {
-            // On top, or the filling would cover it.
             tile = tile.child(
                 div()
                     .absolute()
@@ -314,7 +299,6 @@ impl Draw<'_> {
                     Tone::Plain => self.ink(),
                     tone => self.fill(tone),
                 };
-                // A line of text is higher than its letters, and so are icons.
                 let text = self.style.text(symbol.role);
                 let room = self.height - 2. * self.style.tile.padding;
                 let size = (text.size * 1.25).min(room.max(1.));

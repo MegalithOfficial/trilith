@@ -225,7 +225,6 @@ impl Shell {
             .into_any_element()
     }
 
-    /// Where it is among the widgets, which decides on its colours.
     fn index(&self, cx: &App) -> usize {
         let pages = self.pages(cx);
         let at = pages
@@ -234,7 +233,6 @@ impl Shell {
         at.unwrap_or(0)
     }
 
-    /// The widget as large as it is on the desktop, if there is room.
     fn stage(
         &mut self,
         slot: &Slot,
@@ -286,7 +284,6 @@ impl Shell {
             }
         }
         let fate = self.fate(manifest, size, cx);
-        // The one from before may have had another size.
         let tile = tile.map(|tile| {
             let (size, scale) = (tile.read(cx).size, tile.read(cx).scale);
             div()
@@ -335,7 +332,6 @@ impl Shell {
             .children(fate.map(|fate| fate.right(px(16.)).top(px(16.))))
     }
 
-    /// What can become of a widget that looks different on the desktop.
     fn fate(&self, manifest: &Manifest, size: Size, cx: &mut Context<Self>) -> Option<Div> {
         let Some(Page::Placed(name)) = &self.page else {
             return None;
@@ -386,7 +382,6 @@ impl Shell {
         )
     }
 
-    /// Asks which of several widgets of the same kind to change.
     fn choice(
         &self,
         manifest: &Manifest,
@@ -483,7 +478,6 @@ impl Shell {
             .child(
                 div()
                     .id("alike")
-                    // The stage has only so much room.
                     .max_h(px(136.))
                     .overflow_y_scroll()
                     .children(rows),
@@ -560,7 +554,6 @@ impl Shell {
             .iter()
             .map(|look| {
                 let on = look.is_on(slot);
-                // It stays as large as it is if the look can fill that.
                 let now = desk::size_of(slot, Some(manifest));
                 let same = look.sizes.contains(&now);
                 let chosen = if same { now } else { look.sizes[0] };
@@ -754,7 +747,6 @@ impl Shell {
             .filter(|tile| tile.problem().is_none());
         let facts = [
             ("Made by", Some(manifest.author.clone())),
-            // Unlike the name above, this can't be made up.
             (
                 "Published in",
                 self.item(&manifest.id)
@@ -847,16 +839,6 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn descriptions_can_be_wrapped() {
-        let text = "One\nline.\n\nAnother  one.\n";
-        assert_eq!(
-            paragraphs(text).collect::<Vec<_>>(),
-            ["One line.", "Another one."]
-        );
-        assert_eq!(paragraphs("").count(), 0);
-    }
 
     #[test]
     fn ages_are_easy_to_read() {

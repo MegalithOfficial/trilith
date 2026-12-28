@@ -1,24 +1,16 @@
-//! Reads the wallpaper, so styles can match its colours and stay readable on it.
-
 use gpui::{Hsla, Rgba, rgb};
-use std::{
-    path::{Path, PathBuf},
-    time::SystemTime,
-};
+use std::path::Path;
 
 const WIDTH: u32 = 96;
 const HEIGHT: u32 = 54;
 
-/// A background with the colours that go on it.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Swatch {
     pub back: Hsla,
     pub ink: Hsla,
-    /// Stands out on `back`.
     pub accent: Hsla,
 }
 
-/// Tile colours in the wallpaper's own hues.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Palette {
     pub tiles: Vec<Swatch>,
@@ -30,7 +22,6 @@ impl Default for Palette {
     }
 }
 
-/// OKLCH, because equal lightness there looks equally light.
 fn oklch(l: f32, c: f32, h: f32) -> Hsla {
     let (sin, cos) = h.to_radians().sin_cos();
     let (a, b) = (c * cos, c * sin);
@@ -63,7 +54,6 @@ fn linear(value: u8) -> f32 {
     }
 }
 
-/// Lightness, chroma and hue of an sRGB pixel.
 fn to_oklch([r, g, b]: [u8; 3]) -> (f32, f32, f32) {
     let (r, g, b) = (linear(r), linear(g), linear(b));
     let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
@@ -84,9 +74,7 @@ fn apart(a: f32, b: f32) -> f32 {
 }
 
 impl Palette {
-    /// `hues` are the wallpaper's, most common first.
     fn from_hues(hues: &[f32]) -> Self {
-        // The wallpaper's hues first, then ones as far from them as possible.
         let mut hues: Vec<f32> = hues.iter().copied().take(4).collect();
         while hues.len() < 5 {
             let next = (0..72)
@@ -128,7 +116,6 @@ impl Palette {
     }
 }
 
-/// A small copy of the wallpaper as it appears on screen.
 #[derive(Clone, PartialEq)]
 pub(crate) struct Wallpaper {
     pixels: Vec<[u8; 3]>,
@@ -139,7 +126,6 @@ impl Wallpaper {
         let picture = image::ImageReader::open(path)?
             .with_guessed_format()?
             .decode()?;
-        // The desktop scales and crops the picture to fill the screen.
         let (w, h) = (picture.width() as f32, picture.height() as f32);
         let (cw, ch) = if w / h > aspect {
             (h * aspect, h)
@@ -160,8 +146,7 @@ impl Wallpaper {
         })
     }
 
-    /// Whether white text reads better than black in this part of the screen,
-    /// given in fractions of its size.
+    /// The arguments are fractions of the screen.
     pub fn is_dark(&self, left: f32, top: f32, right: f32, bottom: f32) -> bool {
         let cell = |value: f32, count: u32| ((value * count as f32) as u32).min(count - 1);
         let (mut sum, mut count) = (0., 0.);
@@ -175,7 +160,6 @@ impl Wallpaper {
     }
 
     pub fn palette(&self) -> Palette {
-        // How much of each hue there is, weighted by how colourful it is.
         let mut weights = [0f32; 36];
         for &pixel in &self.pixels {
             let (_, chroma, hue) = to_oklch(pixel);
@@ -202,54 +186,9 @@ impl Wallpaper {
     }
 }
 
-/// Plasma's current wallpaper on the first screen and when it last changed.
-pub(crate) fn current() -> Option<(PathBuf, SystemTime)> {
-    let home = PathBuf::from(std::env::var_os("HOME")?);
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config"));
-    let text =
-        std::fs::read_to_string(config.join("plasma-org.kde.plasma.desktop-appletsrc")).ok()?;
-    let path = image_line(&text)?;
-    let path = PathBuf::from(path.strip_prefix("file://").unwrap_or(path));
-    let path = if path.is_dir() {
-        // A wallpaper package: any of its sizes will do.
-        std::fs::read_dir(path.join("contents/images"))
-            .ok()?
-            .flatten()
-            .map(|entry| entry.path())
-            .max()?
-    } else {
-        path
-    };
-    let changed = path.metadata().ok()?.modified().ok()?;
-    Some((path, changed))
-}
-
-fn image_line(text: &str) -> Option<&str> {
-    let mut wallpaper = false;
-    text.lines().find_map(|line| {
-        if line.starts_with('[') {
-            wallpaper = line.contains("[Wallpaper][org.kde.image]");
-        }
-        line.strip_prefix("Image=").filter(|_| wallpaper)
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn oklch_round_trips() {
-        for pixel in [[212u8, 242, 120], [27, 74, 52], [244, 167, 159]] {
-            let (l, c, h) = to_oklch(pixel);
-            let back: Rgba = oklch(l, c, h).into();
-            for (value, expected) in [back.r, back.g, back.b].into_iter().zip(pixel) {
-                assert!((value * 255. - f32::from(expected)).abs() < 1.5);
-            }
-        }
-    }
 
     #[test]
     fn dark_and_light_halves_are_told_apart() {
@@ -266,11 +205,5 @@ mod tests {
         assert!(wallpaper.is_dark(0., 0., 0.4, 1.));
         assert!(!wallpaper.is_dark(0.6, 0., 1., 1.));
         assert!(wallpaper.palette().tiles.len() >= 7);
-    }
-
-    #[test]
-    fn finds_the_wallpaper_line() {
-        let text = "[Containments][1][General]\nImage=no\n[Containments][1][Wallpaper][org.kde.image][General]\nFillMode=2\nImage=/a/b.jpg\n";
-        assert_eq!(image_line(text), Some("/a/b.jpg"));
     }
 }

@@ -1,5 +1,3 @@
-//! The icons a widget brings along.
-
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -9,7 +7,6 @@ use std::{
 
 const LARGEST: u64 = 64 << 10;
 
-/// Reads icons of a widget when they are first shown.
 #[derive(Default)]
 pub struct Icons {
     folder: PathBuf,
@@ -24,8 +21,7 @@ impl Icons {
         }
     }
 
-    /// The file called `path`, such as `icons/leaf.svg`. The path comes from
-    /// the widget, so it can't be trusted.
+    /// `path` comes from the widget and can't be trusted.
     pub fn get(&self, path: &str) -> Option<Arc<[u8]>> {
         if !trilith_icons::is_file(path) {
             return None;
@@ -34,7 +30,6 @@ impl Icons {
         if let Some(icon) = known.get(path) {
             return icon.clone();
         }
-        // A widget could make up names forever.
         if known.len() > 200 {
             known.clear();
         }

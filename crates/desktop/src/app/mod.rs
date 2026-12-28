@@ -34,21 +34,17 @@ use previews::Previews;
 use std::{collections::BTreeSet, path::Path, rc::Rc, sync::Arc, time::Duration};
 use trilith_runtime::{Manifest, Setting};
 
-/// The wallpaper behind the widget. It covers this much at most.
 const PICTURE: u32 = 1600;
 
 struct Item {
     manifest: Arc<Manifest>,
-    /// The repository it was published in, if it was.
     repository: Option<String>,
     looks: Vec<Look>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 enum Page {
-    /// A widget on the desktop, by its instance.
     Placed(String),
-    /// One that is only installed, by its id.
     Stored(String),
 }
 
@@ -66,15 +62,12 @@ pub struct Shell {
     discover: Discover,
     develop: Develop,
     icons: Option<Icons>,
-    /// What the page shows. The desktop stays as it is until people say so.
     draft: Option<Slot>,
-    /// The same widget on the desktop, when the draft was last like it.
     base: Option<Slot>,
     slow: bool,
     filter: Entity<TextInput>,
     previews: Previews,
     picture: Option<Arc<RenderImage>>,
-    /// The settings one types into: name, label, note.
     fields: Vec<(String, SharedString, SharedString, Entity<TextInput>)>,
     flipped: Option<String>,
     applying: Option<BTreeSet<String>>,
@@ -87,7 +80,6 @@ pub struct Shell {
     _following: [Subscription; 3],
 }
 
-/// Shows the window, on the page of a widget on the desktop if one is given.
 pub fn open(instance: Option<&str>, cx: &mut App) {
     let page = instance.map(|instance| Page::Placed(instance.into()));
     if let Some(window) = cx.global::<Desk>().app {
@@ -128,7 +120,7 @@ pub fn open(instance: Option<&str>, cx: &mut App) {
     .detach();
 }
 
-fn picture(path: &Path) -> anyhow::Result<RenderImage> {
+pub fn picture(path: &Path) -> anyhow::Result<RenderImage> {
     let picture = image::ImageReader::open(path)?
         .with_guessed_format()?
         .decode()
@@ -136,7 +128,6 @@ fn picture(path: &Path) -> anyhow::Result<RenderImage> {
     Ok(for_screen(picture))
 }
 
-/// Makes a picture ready to be drawn, and no larger than it is worth.
 fn for_screen(picture: image::DynamicImage) -> RenderImage {
     let mut picture = if picture.width() > PICTURE {
         picture.thumbnail(PICTURE, u32::MAX).to_rgba8()
@@ -153,7 +144,7 @@ fn for_screen(picture: image::DynamicImage) -> RenderImage {
 impl Shell {
     fn new(page: Option<Page>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let reading = cx.background_executor().spawn(async {
-            let (path, _) = desk::wallpaper::current()?;
+            let (path, _) = desk::background::current()?;
             picture(&path)
                 .inspect_err(|error| eprintln!("trilith: {error:#}"))
                 .ok()
@@ -166,7 +157,6 @@ impl Shell {
                 });
             }
         });
-        // How much memory widgets use, and whether they run, changes quietly.
         let ticking = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -256,7 +246,6 @@ impl Shell {
         self.check_page(cx);
     }
 
-    /// The widgets on the desktop, then the others.
     fn pages(&self, cx: &App) -> Vec<Page> {
         let placed = &cx.global::<Desk>().config.widgets;
         let others = self.items.iter().map(|item| &item.manifest.id);
@@ -277,7 +266,6 @@ impl Shell {
         wanted.split_whitespace().all(|word| texts.contains(word))
     }
 
-    /// Goes elsewhere when the page is about something that is gone.
     fn check_page(&mut self, cx: &mut Context<Self>) {
         let pages = self.pages(cx);
         cx.notify();
@@ -285,7 +273,6 @@ impl Shell {
             self.follow(cx);
             return;
         }
-        // Whatever was just added or taken away is still what it is about.
         let id = self.draft.as_ref().map(|slot| slot.id.clone());
         let same = pages.iter().find(|page| match page {
             Page::Placed(name) => {
@@ -300,7 +287,6 @@ impl Shell {
         }
     }
 
-    /// Takes over what changed on the desktop meanwhile.
     fn follow(&mut self, cx: &App) {
         let Some(Page::Placed(name)) = &self.page else {
             return;
@@ -330,7 +316,6 @@ impl Shell {
         if self.page.as_ref() == Some(&page) {
             return;
         }
-        // What is taken off the desktop comes back as it was.
         self.draft = match &page {
             Page::Placed(name) => cx.global::<Desk>().slot(name).cloned(),
             Page::Stored(id) => {
@@ -352,12 +337,10 @@ impl Shell {
         cx.notify();
     }
 
-    /// The widget the page is about, as people have it there.
     fn slot(&self) -> Option<&Slot> {
         self.page.as_ref().and(self.draft.as_ref())
     }
 
-    /// Whether the page shows it differently than the desktop.
     fn is_changed(&self, manifest: &Manifest) -> bool {
         let (Some(draft), Some(base)) = (&self.draft, &self.base) else {
             return false;
@@ -371,7 +354,6 @@ impl Shell {
             })
     }
 
-    /// The widgets on the desktop of the same kind as the one on the page.
     fn alike(&self, cx: &App) -> Vec<Slot> {
         let id = self.slot().map(|slot| slot.id.as_str());
         let slots = cx.global::<Desk>().config.widgets.iter();
@@ -381,13 +363,10 @@ impl Shell {
             .collect()
     }
 
-    /// Makes widgets on the desktop look like the one on the page. Those
-    /// without room for its size keep theirs, if the look can fill it.
     fn apply(&mut self, names: &BTreeSet<String>, cx: &mut Context<Self>) {
         let Some(draft) = self.draft.clone() else {
             return;
         };
-        // It isn't the settings file that counts at the moment.
         if cx.global::<Desk>().arranging.is_some() {
             return;
         }
@@ -397,7 +376,6 @@ impl Shell {
         let wanted = desk::size_of(&draft, Some(&item.manifest));
         let look = item.looks.iter().find(|look| look.is_on(&draft));
         let sizes = look.map_or(item.manifest.sizes.clone(), |look| look.sizes.clone());
-        // One after the other, as each may take room from the next.
         for name in names {
             let size = desk::room(name, &[wanted], cx).or_else(|| desk::room(name, &sizes, cx));
             let Some(size) = size else {
@@ -480,7 +458,6 @@ impl Shell {
         });
     }
 
-    /// Puts the widget on the desktop, where people can then drag it.
     fn add(&mut self, cx: &mut Context<Self>) {
         if let Some(slot) = self.draft.clone() {
             cx.defer(move |cx| arrange::open_with(Some(slot), cx));
@@ -499,7 +476,6 @@ impl Shell {
         self.check_page(cx);
     }
 
-    /// Deletes the widget with its designs, and all of its kind on the desktop.
     fn uninstall(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.slot().map(|slot| slot.id.clone()) else {
             return;
@@ -600,9 +576,7 @@ impl Render for Shell {
                 None => self.workbench(colors, cx),
             }),
         };
-        // They are kept meanwhile, or coming back would take a while.
         if self.tab == Tab::Installed && self.previews.end(cx) {
-            // One at a time, so that nothing stutters.
             window.request_animation_frame();
         }
         let content = div()

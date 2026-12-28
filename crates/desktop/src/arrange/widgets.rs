@@ -1,9 +1,6 @@
-//! The widgets on the desktop, and the lines between them.
-
 use super::*;
 
 impl Arrange {
-    /// Moves everything on. Returns where widgets are.
     pub(super) fn advance(&mut self, window: &Window, cx: &App) -> Vec<(String, [f32; 4], Area)> {
         let now = Instant::now();
         let seconds = self
@@ -24,7 +21,6 @@ impl Arrange {
             }) = held
                 && *instance == slot.instance
             {
-                // The pointer leads, only the size takes its time.
                 let (x, y) = at(window.mouse_position());
                 for (index, grip) in [grip.0, grip.1].into_iter().enumerate() {
                     moving |= ease(&mut shown[index + 2], target[index + 2], seconds);
@@ -38,7 +34,6 @@ impl Arrange {
         }
         self.shown
             .retain(|name, _| frames.iter().any(|(other, ..)| other == name));
-        // What is held is on top.
         frames.sort_by_key(|(name, ..)| held.is_some_and(|drag| drag.instance == *name));
 
         let away = self.folded || self.drag.is_some() || self.done;
@@ -69,7 +64,6 @@ impl Arrange {
         frames
     }
 
-    /// Lines along the edges that line up, for what is being dragged.
     pub(super) fn guides(&self, color: gpui::Hsla, cx: &App) -> Vec<AnyElement> {
         let Some(drag) = &self.drag else {
             return Vec::new();
@@ -88,7 +82,6 @@ impl Arrange {
             }
             Hold::Resize { .. } => desk.area(slot, self.screen),
         };
-        /// How far a line goes past the widgets.
         const PAST: f32 = 24.;
         let guides = layout::guides(&area, &desk.others(&drag.instance, self.screen));
         let line = |guide: layout::Guide| {
@@ -153,7 +146,6 @@ impl Arrange {
                             .child(tile.clone()),
                     ),
                 )
-                // The widget itself doesn't notice the pointer.
                 .child(
                     div()
                         .absolute()
@@ -177,7 +169,6 @@ impl Arrange {
                         ),
                 )
                 .when(!self.done, |widget| {
-                    // Two lines, so that one of them shows on any wallpaper.
                     let frame = |inset: f32| div().absolute().inset(px(inset)).border_1();
                     widget.child(if active || chosen {
                         frame(-5.)
