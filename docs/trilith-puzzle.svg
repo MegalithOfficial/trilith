@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Trilith</title>
+  <defs>
+    <clipPath id="tile">
+      <rect x="14" y="14" width="100" height="100" rx="9"/>
+    </clipPath>
+  </defs>
+  <g transform="rotate(-10 64 64)" clip-path="url(#tile)">
+    <path fill="#004f46" d="M32 14h82v100H32z"/>
+    <path fill="#c5df00" d="M14 14H66V48
+      C66 53 62 55 58 52
+      A15 15 0 1 0 58 76
+      C62 73 66 75 66 80
+      V114H14Z"/>
+  </g>
+</svg>

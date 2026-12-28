@@ -1,62 +1,50 @@
-# Trilith
+# <img src="docs/trilith-puzzle.svg" width="36" alt=""> Trilith
 
-Widgets for the Linux desktop. They are WebAssembly, run in a sandbox and can
-look any way you like. Trilith is young: what follows may still change.
+Widgets for your Linux desktop, in the look you like.
 
-## Try it
+![The same widgets in three styles: Glass, Blocks and Ink](docs/widgets.gif)
 
-Requires Rust 1.95+ with its `wasm32-wasip3` target, and a Wayland compositor
-with layer-shell, such as KWin, Sway or Hyprland.
+## Features
+
+- **Ready to use.** A clock, a calendar, a system monitor and disk space, all there on first launch.
+- **Three styles.** Glass, Blocks and Ink change the look of every widget at once. Colors follow your wallpaper.
+- **Designs for single widgets.** Turn the clock into a station dial, a poster or a landscape where the sun moves with the time.
+- **Arrange by hand.** Drag widgets into place, resize them, and let guide lines keep them aligned.
+- **Try before you apply.** See every look and size, animations included, before your desktop changes.
+- **More from the community.** Find widgets, designs and styles in **Discover**. You see what a widget can access before you install it.
+- **Make your own.** Write widgets in Rust, watch them update as you save, and pick from over 1,800 icons.
+
+![Choosing a design for the clock](docs/app.gif)
+
+## Install
+
+On Arch Linux, install [`trilith-bin`](https://aur.archlinux.org/packages/trilith-bin) from the AUR.
+
+On other distributions, download the archive from the
+[latest release](https://github.com/MegalithOfficial/trilith/releases/latest),
+extract it and run `./install.sh`.
+
+Trilith needs a Wayland desktop such as KDE Plasma, Sway or Hyprland.
+
+### From source
+
+You'll need Rust 1.95 or later. Run these commands from the repository root.
 
 ```sh
 rustup target add wasm32-wasip3
-cargo install --path crates/desktop
+cargo install --locked --path crates/desktop
 trilith install widgets/* widgets/clock/designs/*
 trilith
 ```
 
-Right-click a widget and choose **Edit desktop**, or run `trilith arrange`, to
-add, move and resize widgets and pick their looks. Nothing moves otherwise.
-`trilith arrange` is a good one for a keyboard shortcut.
-
-All of it is in `~/.config/trilith/config.toml`, which you can edit too:
-
-```toml
-style = "glass"        # or "blocks" or "ink"
-
-[[widget]]
-id = "clock"
-design = "dial"        # leave it out to use the style
-x = -1                 # cells from the left, or from the right if negative
-y = 0
-size = "4x4"
-settings = { seconds = true }
-```
-
-## Make your own
-
-| | What it does | Written in |
-|---|---|---|
-| Widget | Gets data, reacts to clicks and says what to show | Rust, `crates/sdk` |
-| Design | Draws one widget exactly as it likes | Rust, `crates/design` |
-| Style | Gives every widget without a design the same look | `style.toml` |
-
-`trilith dev` shows one in every size and updates it whenever you save:
-
-```sh
-trilith dev widgets/clock
-trilith dev widgets/clock/designs/dial --set seconds=true
-trilith dev styles/ink widgets/clock
-```
-
-[How it works](docs/architecture.md) explains the parts and the rules between
-them. [examples/sampler](examples/sampler) uses everything a design can draw.
+Right-click a widget and choose **Edit desktop** to add, move or resize widgets.
 
 ## License
 
-Copyright (c) 2026 MegalithOfficial. [GPL-3.0-only](LICENSE).
+[GPL-3.0-only](LICENSE) © 2026 MegalithOfficial.
 
-[Octicons](https://github.com/primer/octicons) use the MIT License.
-[IBM Plex Sans](https://github.com/IBM/plex),
-[Bricolage Grotesque](https://github.com/ateliertriay/bricolage) and Arimo use
-the SIL Open Font License.
+[Phosphor](crates/icons/assets/LICENSE) and [Octicons](crates/icons/assets/LICENSE-octicons)
+use the MIT License. IBM Plex Sans, Bricolage Grotesque and Arimo use the SIL Open Font License.
+
+The recordings show [Mountain](https://invent.kde.org/plasma/plasma-workspace-wallpapers/-/tree/master/Mountain)
+by Andy Betts and are under the same license, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
