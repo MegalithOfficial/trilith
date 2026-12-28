@@ -46,6 +46,53 @@ jobs:
           gh release create "$GITHUB_REF_NAME" trilith-*.tar.gz SHA256SUMS \
             --verify-tag --generate-notes --title "$GITHUB_REF_NAME" "${options[@]}"
 
+  crates:
+    name: Publish on crates.io
+    needs: publish
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      # Trusted publishing only works for crates that exist already.
+      - name: Look for crates to publish
+        id: crates
+        run: |
+          new=()
+          for crate in trilith-icons trilith-design trilith; do
+            url="https://index.crates.io/${crate:0:2}/${crate:2:2}/$crate"
+            status=$(curl -sS --retry 3 -o versions -w '%{http_code}' "$url")
+            if [[ $status == 404 ]]; then
+              echo "::notice::$crate isn't on crates.io yet. Publish it by hand once."
+            elif [[ $status != 200 ]]; then
+              echo "::error::crates.io answered $status for $crate"
+              exit 1
+            elif ! grep -qF "\"vers\":\"${GITHUB_REF_NAME#v}\"" versions; then
+              new+=(-p "$crate")
+            fi
+          done
+          echo "new=${new[*]}" >> "$GITHUB_OUTPUT"
+      - if: steps.crates.outputs.new
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add wasm32-wasip3
+      - if: steps.crates.outputs.new
+        id: auth
+        uses: rust-lang/crates-io-auth-action@v1
+      - if: steps.crates.outputs.new
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          NEW: ${{ steps.crates.outputs.new }}
+        run: |
+          read -ra new <<< "$NEW"
+          cargo publish --locked --target wasm32-wasip3 "${new[@]}"
+
   aur:
     name: Publish on the AUR
     needs: publish
