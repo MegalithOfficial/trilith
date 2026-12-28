@@ -1,0 +1,4 @@
+id = "sampler"
+name = "Sampler"
+about = "Look at everything a design can draw."
+sizes = ["8x4"]

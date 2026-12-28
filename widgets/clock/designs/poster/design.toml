@@ -1,0 +1,6 @@
+id = "poster"
+for = "clock"
+facts = 1
+name = "Poster"
+about = "Digits too large for the space they have."
+sizes = ["4x2", "2x2", "4x4"]

@@ -12,28 +12,38 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+
 jobs:
   checks:
-    name: Scripts and extension
+    name: Lint, build and test
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    container: archlinux:base-devel
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
     steps:
+      - name: Install build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            git rustup fontconfig freetype2 libxcb libxkbcommon libxkbcommon-x11 wayland
+          rustup toolchain install stable --profile minimal \
+            --component clippy,rustfmt --target wasm32-wasip3
+          rustup default stable
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-      - name: Check shell scripts
-        run: bash -n install.sh scripts/autostart.sh macos/build.sh
-      - name: Check extension syntax
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Run Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Build the SDKs, widgets, designs and examples
         run: |
-          for file in gnome-extension/*/*.js; do
-            node --check "$file"
-          done
-      - name: Check desktop positioning
-        run: node --test tests/position.test.mjs
-
-  build:
-    name: Build
-    uses: ./.github/workflows/build.yml
+          cargo build --locked --release --target wasm32-wasip3 --workspace \
+            --exclude trilith-desktop --exclude trilith-runtime
+      - name: Run tests
+        run: cargo test --locked

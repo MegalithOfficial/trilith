@@ -1,0 +1,36 @@
+name = "Blocks"
+font = "Trilith Bricolage"
+
+# "wallpaper-…" colours come from the wallpaper and differ between neighbours.
+[colors]
+ink = "wallpaper-ink"
+quiet = "wallpaper-ink"
+accent = "wallpaper-accent"
+warning = "#ff9d5c"
+fill = "wallpaper-accent"
+track = "#80808038"
+
+[tile]
+back = "wallpaper-back"
+radius = 28
+padding = 20
+gap = 10
+tight = 2
+gauge = "pie"
+
+[text]
+hero  = { size = 176, line = 0.86, weight = 700, font = "Trilith Display", fit = true }
+title = { size = 24, line = 30, weight = 600 }
+body  = { size = 15, line = 21, weight = 500 }
+label = { size = 15, line = 20, weight = 600 }
+quiet = { size = 15, line = 20, weight = 500 }
+
+[item]
+height = 32
+radius = 16
+gap = 6
+level = "column"        # lines with a level become columns, side by side
+
+[motion]
+stiffness = 320
+damping = 26            # a little bounce

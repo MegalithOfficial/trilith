@@ -1,0 +1,479 @@
+package trilith:widget@0.1.0;
+
+/// What a widget shows: parts and how they are arranged. There are no colours,
+/// fonts or pixels in here. A style decides those, and a widget can't tell
+/// which style is drawing it.
+interface view {
+  /// Names a message the widget is waiting for. The runtime hands it back.
+  type message = u32;
+  /// A picture the runtime holds, such as an album cover.
+  type picture = u64;
+
+  /// How to read something.
+  enum tone { plain, active, warning }
+
+  /// What a text is for.
+  enum role {
+    /// The one thing to see from across the room.
+    hero,
+    title,
+    body,
+    /// Names something else.
+    label,
+    /// Good to know.
+    quiet,
+  }
+
+  enum align { start, center, end }
+
+  enum icon {
+    add, check, close, dot, link, next, pause, pin, play, previous, refresh, search, settings,
+  }
+
+  enum sky { clear, partly, cloudy, fog, rain, snow, storm }
+
+  record text { content: string, role: role, tone: tone, align: align }
+
+  record group {
+    /// Positions in `view.nodes`, each after the group's own.
+    children: list<u32>,
+    align: align,
+    /// Push the children apart to fill the space.
+    spread: bool,
+    /// Keep the children close, as parts of one thing.
+    tight: bool,
+  }
+
+  record grid { children: list<u32>, columns: u8 }
+
+  record button { icon: option<icon>, label: string, active: bool, press: message }
+
+  /// A text field. Submitting sends `submit` along with the text.
+  record field { placeholder: string, submit: message }
+
+  /// An amount from 0 to 1.
+  record amount { value: f32, tone: tone, caption: string }
+
+  enum chart-kind { line, bars }
+  record chart {
+    kind: chart-kind,
+    values: list<f32>,
+    /// Below the values, evenly spread. May be fewer than the values.
+    labels: list<string>,
+    marked: option<u32>,
+  }
+
+  variant mark { none, good, bad, busy, checkbox(bool) }
+
+  /// A line in a list.
+  record item {
+    mark: mark,
+    text: string,
+    value: string,
+    /// Smaller facts, dropped when there is no room.
+    facts: list<string>,
+    level: option<f32>,
+    tone: tone,
+    dim: bool,
+    press: option<message>,
+  }
+
+  /// `empty` stands in for the items when there are none.
+  record items { items: list<item>, empty: string }
+
+  record tab { name: string, count: option<u32>, selected: bool, press: message }
+
+  /// Weeks start on Monday; `offset` is the number of cells before the 1st.
+  record month { today: u8, days: u8, offset: u8 }
+
+  record image { picture: option<picture>, label: string }
+
+  /// Shapes in a space of `width` by `height`, scaled to fit.
+  record drawing { width: f32, height: f32, shapes: list<shape>, label: string }
+
+  enum paint { ink, quiet, accent, warning, ground }
+
+  record point { x: f32, y: f32 }
+  record shape {
+    form: form,
+    paint: paint,
+    /// Draw the outline this wide in place of the inside.
+    outline: option<f32>,
+  }
+  variant form {
+    /// Top left corner, width and height, corner radius.
+    box(tuple<point, f32, f32, f32>),
+    circle(tuple<point, f32>),
+    line(list<point>),
+  }
+
+  variant part {
+    row(group),
+    column(group),
+    /// Children on top of each other.
+    stack(group),
+    grid(grid),
+    spacer,
+    text(text),
+    icon(tuple<icon, tone>),
+    image(image),
+    button(button),
+    field(field),
+    level(amount),
+    ring(amount),
+    chart(chart),
+    items(items),
+    tabs(list<tab>),
+    month(month),
+    /// Weeks of seven days, each from 0 to 4.
+    heat(list<list<u8>>),
+    sky(tuple<sky, bool>),
+    drawing(drawing),
+  }
+
+  record node {
+    part: part,
+    /// Take up the space that is left.
+    grow: bool,
+    press: option<message>,
+  }
+
+  /// The surface everything sits on.
+  record tile {
+    /// How full the whole widget is, from 0 to 1.
+    level: option<f32>,
+    tone: tone,
+    /// A picture of the weather, which may also be at night.
+    sky: option<tuple<sky, bool>>,
+    press: option<message>,
+  }
+
+  /// The first node is the outermost.
+  record view { tile: tile, nodes: list<node> }
+}
+
+/// A picture that is drawn exactly as asked, in pixels and colours. Only designs
+/// make these; the runtime moves the layers and draws every frame.
+interface scene {
+  /// 0xRRGGBBAA
+  type color = u32;
+
+  record point { x: f32, y: f32 }
+
+  record stop { at: f32, color: color }
+  enum spread {
+    /// In the direction of `turn`.
+    linear,
+    /// From the centre outwards.
+    radial,
+    /// Around the centre, starting at `turn`.
+    conic,
+  }
+  record gradient {
+    spread: spread,
+    /// 0 points up, 0.25 to the right.
+    turn: f32,
+    stops: list<stop>,
+  }
+  variant paint { solid(color), gradient(gradient) }
+
+  enum cap { butt, round, square }
+  record stroke {
+    paint: paint,
+    width: f32,
+    cap: cap,
+    /// Lengths of dashes and the gaps between them.
+    dashes: list<f32>,
+    /// How much of the line is drawn, from 0 to 1. This moves smoothly.
+    drawn: f32,
+  }
+
+  /// Positions in a layer are relative to its own origin, which it also turns
+  /// and scales around.
+  variant step {
+    move-to(point),
+    line-to(point),
+    /// Two control points, then the end.
+    curve-to(tuple<point, point, point>),
+    close,
+  }
+
+  record corners { top-left: f32, top-right: f32, bottom-right: f32, bottom-left: f32 }
+  record block { left: f32, top: f32, width: f32, height: f32, radius: corners }
+
+  /// Which part of a text sits at the origin.
+  enum across { start, center, end }
+  enum along { top, middle, baseline, bottom }
+  enum overflow {
+    /// Go on in a new line.
+    wrap,
+    /// Cut off with an ellipsis.
+    cut,
+    /// Get smaller until it fits.
+    shrink,
+  }
+
+  record text {
+    content: string,
+    /// From the design's `fonts` folder, or installed.
+    family: string,
+    size: f32,
+    weight: f32,
+    italic: bool,
+    /// Extra space between letters.
+    tracking: f32,
+    /// Height of a line as a multiple of the size.
+    leading: f32,
+    across: across,
+    along: along,
+    /// The most room it may take, and what happens when it needs more.
+    width: option<f32>,
+    overflow: overflow,
+    /// The most lines when wrapping; 0 is no limit.
+    lines: u32,
+  }
+
+  variant image-source {
+    /// A file in the design's `images` folder: PNG, JPEG, WebP or SVG.
+    file(string),
+    /// A picture from the widget's data, such as an album cover.
+    picture(u64),
+  }
+  enum fit { cover, contain, stretch }
+  record image { source: image-source, block: block, fit: fit }
+
+  record field {
+    block: block,
+    placeholder: string,
+    family: string,
+    size: f32,
+    color: color,
+    /// A message as JSON, with the character U+0001 where the text goes.
+    submit: list<u8>,
+  }
+
+  variant content {
+    /// Holds the layers that name it as their parent.
+    group,
+    block(block),
+    path(list<step>),
+    text(text),
+    image(image),
+    field(field),
+  }
+
+  record pose { at: point, turn: f32, scale: f32, opacity: f32 }
+
+  record motion {
+    stiffness: f32,
+    damping: f32,
+    /// Milliseconds before a new layer sets off from `enter`.
+    delay: u32,
+  }
+
+  /// Moves to another pose over and over, without the design being asked.
+  record cycle {
+    to: pose,
+    seconds: f32,
+    /// Come back the same way rather than starting over.
+    back: bool,
+    /// Slow down at the ends.
+    smooth: bool,
+    /// Where in the cycle to start, from 0 to 1.
+    phase: f32,
+  }
+
+  record shadow { color: color, blur: f32, spread: f32, across: f32, down: f32 }
+
+  record layer {
+    /// A layer with the same name as before moves to its new pose. Without a
+    /// name its position in the list counts.
+    name: string,
+    /// The number of an earlier group in the list. Its pose applies here too.
+    parent: option<u32>,
+    content: content,
+    fill: option<paint>,
+    outline: option<stroke>,
+    /// Only for blocks and pictures.
+    shadows: list<shadow>,
+    /// Nothing shows outside of this. Turning doesn't affect it.
+    clip: option<block>,
+    pose: pose,
+    /// Where it comes from when it first appears.
+    enter: option<pose>,
+    /// Where it goes while the pointer is on it.
+    hover: option<pose>,
+    /// Where it goes while it is held down.
+    held: option<pose>,
+    motion: option<motion>,
+    cycle: option<cycle>,
+    /// A message for the widget, as JSON.
+    press: option<list<u8>>,
+    /// What a screen reader says.
+    label: string,
+  }
+
+  record scene {
+    /// From back to front.
+    layers: list<layer>,
+    /// Blurs the desktop behind the whole widget, with corners this round.
+    blur: option<f32>,
+  }
+}
+
+/// What a widget can be told about. It subscribes to sources; the runtime
+/// fetches, caches and shares them, and refuses what the manifest doesn't list.
+interface data {
+  use view.{picture};
+
+  record moment {
+    unix: s64,
+    year: s32,
+    month: u8,
+    day: u8,
+    /// 0 is Monday.
+    weekday: u8,
+    hour: u8,
+    minute: u8,
+    second: u8,
+    days-in-month: u8,
+  }
+
+  record processor { load: f32, celsius: option<f32>, megahertz: option<u32> }
+  record graphics { load: f32, memory-used: u64, memory-total: u64, celsius: option<f32> }
+  record memory { used: u64, total: u64, swap-used: u64, swap-total: u64 }
+  record network { down: u64, up: u64 }
+  record disk { free: u64, total: u64 }
+  record battery { level: f32, charging: bool }
+  /// Something listening on a local port.
+  record server { port: u16, program: string, memory: u64 }
+
+  record track {
+    player: string,
+    title: string,
+    artist: string,
+    cover: option<picture>,
+    position: f32,
+    length: f32,
+    playing: bool,
+  }
+
+  enum method { get, post }
+
+  record request {
+    method: method,
+    url: string,
+    headers: list<tuple<string, string>>,
+    body: list<u8>,
+    /// Sign the request with a secret the user gave the runtime, by name.
+    /// The widget never sees it.
+    secret: option<string>,
+  }
+
+  record response { status: u16, body: list<u8> }
+
+  enum tick { second, minute }
+
+  variant source {
+    clock(tick),
+    processor,
+    graphics,
+    memory,
+    network,
+    disk(string),
+    battery,
+    servers,
+    media,
+    /// Fetched again after this many seconds.
+    http(tuple<request, u32>),
+    /// Bytes kept under a name by `keep`.
+    kept(string),
+  }
+
+  variant value {
+    clock(moment),
+    processor(processor),
+    graphics(graphics),
+    memory(memory),
+    network(network),
+    disk(disk),
+    battery(option<battery>),
+    servers(list<server>),
+    media(option<track>),
+    http(response),
+    kept(option<list<u8>>),
+  }
+
+  variant setting { text(string), number(f64), toggle(bool) }
+}
+
+/// What a widget can do, besides showing itself.
+interface host {
+  use data.{request, response, setting};
+
+  enum level { debug, info, warn, error }
+  enum control { toggle, next, previous }
+
+  log: func(level: level, text: string);
+  /// The state changed outside of a message; ask for the view again.
+  redraw: func();
+  /// Fetch a source again now.
+  refresh: func(source: u32);
+
+  open: func(url: string) -> result<_, string>;
+  copy: func(text: string);
+  notify: func(title: string, body: string) -> result<_, string>;
+  media: func(control: control) -> result<_, string>;
+
+  /// Saves bytes for next time. Sources of the same name get the new value.
+  keep: func(name: string, value: list<u8>) -> result<_, string>;
+  /// Changes one of the widget's own settings, which starts it again.
+  set: func(name: string, value: setting) -> result<_, string>;
+
+  /// A single request, for things that aren't a source.
+  send: async func(request: request) -> result<response, string>;
+  sleep: async func(milliseconds: u32);
+}
+
+world widget {
+  import host;
+
+  use view.{view, message};
+  use data.{source, value, setting};
+
+  record size { columns: u8, rows: u8 }
+
+  /// Called once, before anything else.
+  export start: func(settings: list<tuple<string, setting>>);
+  export sources: func() -> list<source>;
+  export update: func(source: u32, value: result<value, string>);
+  /// None while there is nothing to show, for which styles have a placeholder.
+  export show: func(size: size) -> option<view>;
+  /// Something was pressed, or a text was submitted. Runs alongside the other
+  /// calls, so waiting for the network here never blocks a click.
+  export act: async func(message: message, text: option<string>);
+
+  /// The widget's data as JSON, for a design that draws it.
+  export facts: func() -> option<list<u8>>;
+  /// A message from a design, as JSON.
+  export tell: async func(message: list<u8>) -> result<_, string>;
+}
+
+/// Draws one widget in a way of its own. It sees that widget's data and nothing
+/// else: a design has nothing to import.
+world design {
+  use scene.{scene, color};
+
+  record place {
+    columns: u8,
+    rows: u8,
+    width: f32,
+    height: f32,
+    /// Whether the wallpaper behind it is dark.
+    dark: bool,
+    /// The wallpaper's own colours, most common first.
+    colors: list<color>,
+  }
+
+  export draw: func(facts: list<u8>, place: place) -> result<scene, string>;
+}

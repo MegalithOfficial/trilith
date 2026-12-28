@@ -1,0 +1,34 @@
+name = "Ink"
+font = "Trilith Arimo"
+
+# "contrast" is black on a bright wallpaper and white on a dark one.
+[colors]
+ink = "contrast"
+quiet = "contrast"
+accent = "contrast"
+warning = "contrast"
+fill = "contrast"
+track = "contrast"
+
+[tile]
+padding = 4
+gap = 10
+tight = 4
+gauge = "pixels"
+
+[text]
+hero  = { size = 150, line = 0.88, weight = 400, fit = true }
+title = { size = 26, line = 32, weight = 400 }
+body  = { size = 17, line = 25, weight = 400 }
+label = { size = 20, line = 26, weight = 400 }
+quiet = { size = 17, line = 25, weight = 400 }
+
+[item]
+height = 32
+radius = 0
+gap = 0
+level = "pixels"
+
+[motion]
+stiffness = 400
+damping = 40

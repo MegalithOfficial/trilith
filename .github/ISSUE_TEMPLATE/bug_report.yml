@@ -13,7 +13,7 @@ body:
     attributes:
       label: Steps to reproduce
       placeholder: |
-        1. Open settings
+        1. Add the clock widget
         2. ...
     validations:
       required: true
@@ -22,10 +22,9 @@ body:
     attributes:
       label: Environment
       placeholder: |
-        App version or commit:
+        Trilith commit:
         OS and version:
-        Desktop / window manager (Linux):
-        Wayland or X11 (Linux):
+        Desktop or compositor:
     validations:
       required: true
   - type: textarea

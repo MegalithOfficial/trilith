@@ -1,0 +1,7 @@
+id = "system"
+name = "System"
+about = "See how busy the computer is."
+sizes = ["4x2", "2x2"]
+
+[permissions]
+system = ["processor", "graphics", "memory"]

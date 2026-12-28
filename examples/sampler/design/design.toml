@@ -1,0 +1,6 @@
+id = "everything"
+for = "sampler"
+facts = 1
+name = "Everything"
+about = "One of each thing a design can draw."
+sizes = ["8x4"]

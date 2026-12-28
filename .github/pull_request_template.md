@@ -4,4 +4,4 @@
 
 ## Validation
 
-<!-- What did you check, and on which platform? Add screenshots for UI changes. -->
+<!-- What did you check? Add screenshots for UI changes. -->

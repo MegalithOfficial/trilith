@@ -1,0 +1,14 @@
+id = "clock"
+name = "Clock"
+about = "See the time and the date."
+sizes = ["2x2", "4x2", "6x2", "4x4"]
+facts = 1
+
+[settings.hours24]
+label = "24-hour clock"
+default = false
+
+[settings.seconds]
+label = "Show seconds"
+note = "Only in designs that have them."
+default = false

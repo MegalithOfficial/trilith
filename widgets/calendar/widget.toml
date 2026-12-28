@@ -1,0 +1,4 @@
+id = "calendar"
+name = "Calendar"
+about = "See today in its month."
+sizes = ["4x4"]

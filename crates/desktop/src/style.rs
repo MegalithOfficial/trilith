@@ -1,0 +1,330 @@
+//! A style is a folder: colours, type, spacing, shapes and motion in a file, and
+//! the fonts it needs. It says how parts look and knows nothing about any widget.
+
+use crate::wallpaper::Swatch;
+use anyhow::{Context, Result, anyhow};
+use gpui::{App, FontWeight, Hsla, Rgba, SpringConfig, black, white};
+use serde::Deserialize;
+use std::{borrow::Cow, path::Path};
+use trilith_runtime::view::Role;
+
+struct BuiltIn {
+    id: &'static str,
+    text: &'static str,
+    fonts: &'static [&'static [u8]],
+}
+
+macro_rules! built_in {
+    ($id:literal, $($font:literal),*) => {
+        BuiltIn {
+            id: $id,
+            text: include_str!(concat!("../../../styles/", $id, "/style.toml")),
+            fonts: &[$(include_bytes!(concat!("../../../styles/", $id, "/fonts/", $font))),*],
+        }
+    };
+}
+
+/// Laid out like the folders people make themselves.
+const BUILT_IN: [BuiltIn; 3] = [
+    built_in!(
+        "glass",
+        "IBMPlexSans-Regular.ttf",
+        "IBMPlexSans-Medium.ttf",
+        "IBMPlexSans-SemiBold.ttf"
+    ),
+    built_in!(
+        "blocks",
+        "Bricolage-Medium.ttf",
+        "Bricolage-SemiBold.ttf",
+        "Bricolage-Display.ttf"
+    ),
+    built_in!("ink", "Arimo-Regular.ttf"),
+];
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Style {
+    /// What people see in the menu.
+    pub name: String,
+    pub font: String,
+    pub colors: Colors,
+    pub tile: Tile,
+    pub text: Texts,
+    pub item: Item,
+    pub motion: Motion,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Colors {
+    pub ink: Color,
+    pub quiet: Color,
+    pub accent: Color,
+    pub warning: Color,
+    pub fill: Color,
+    pub track: Color,
+}
+
+/// How an amount is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Gauge {
+    /// The background fills up.
+    Fill,
+    Pie,
+    Column,
+    Pixels,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tile {
+    pub back: Option<Color>,
+    pub border: Option<Color>,
+    #[serde(default)]
+    pub radius: f32,
+    pub padding: f32,
+    pub gap: f32,
+    pub tight: f32,
+    #[serde(default)]
+    pub blur: bool,
+    pub gauge: Gauge,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Texts {
+    hero: Type,
+    title: Type,
+    body: Type,
+    label: Type,
+    quiet: Type,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Type {
+    pub size: f32,
+    /// Line height: pixels, or a multiple of the size when below 4.
+    pub line: f32,
+    pub weight: f32,
+    pub font: Option<String>,
+    /// Take `size` as the largest, and shrink to the space there is.
+    #[serde(default)]
+    pub fit: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Item {
+    pub height: f32,
+    pub radius: f32,
+    pub gap: f32,
+    pub level: Gauge,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Motion {
+    pub stiffness: f32,
+    pub damping: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(try_from = "String")]
+pub enum Color {
+    Fixed(Hsla),
+    WallpaperBack,
+    WallpaperInk,
+    WallpaperAccent,
+    Contrast,
+}
+
+impl TryFrom<String> for Color {
+    type Error = anyhow::Error;
+
+    fn try_from(text: String) -> Result<Self> {
+        Ok(match text.as_str() {
+            "wallpaper-back" => Self::WallpaperBack,
+            "wallpaper-ink" => Self::WallpaperInk,
+            "wallpaper-accent" => Self::WallpaperAccent,
+            "contrast" => Self::Contrast,
+            hex => Self::Fixed(
+                Rgba::try_from(hex)
+                    .map_err(|_| anyhow!("\"{hex}\" isn't a colour like \"#2a6fcc\""))?
+                    .into(),
+            ),
+        })
+    }
+}
+
+/// What the colours of a style depend on.
+#[derive(Clone, Copy)]
+pub struct Surroundings {
+    pub swatch: Swatch,
+    pub dark: bool,
+}
+
+impl Color {
+    pub fn on(self, around: &Surroundings) -> Hsla {
+        match self {
+            Self::Fixed(color) => color,
+            Self::WallpaperBack => around.swatch.back,
+            Self::WallpaperInk => around.swatch.ink,
+            Self::WallpaperAccent => around.swatch.accent,
+            Self::Contrast if around.dark => white(),
+            Self::Contrast => black(),
+        }
+    }
+}
+
+impl Type {
+    pub fn line(&self, size: f32) -> f32 {
+        if self.line < 4. {
+            self.line * size
+        } else {
+            self.line
+        }
+    }
+
+    pub fn weight(&self) -> FontWeight {
+        FontWeight(self.weight)
+    }
+}
+
+impl Motion {
+    pub fn spring(self) -> SpringConfig {
+        SpringConfig::new(self.stiffness, self.damping, 1.)
+    }
+}
+
+impl Style {
+    /// Finds a style by its id. People's own styles win over the built-in ones,
+    /// so those can be changed.
+    pub fn load(id: &str, cx: &App) -> Result<Self> {
+        let folder = crate::config::data().join("styles").join(id);
+        if folder.join("style.toml").exists() {
+            return Self::read(&folder, cx);
+        }
+        let style = BUILT_IN
+            .iter()
+            .find(|style| style.id == id)
+            .with_context(|| format!("there is no style called {id}"))?;
+        let fonts = style
+            .fonts
+            .iter()
+            .map(|font| Cow::Borrowed(*font))
+            .collect();
+        Self::parse(style.text, fonts, cx).with_context(|| format!("in the style {id}"))
+    }
+
+    /// Reads a style and the fonts it brings along. A style is a folder with a
+    /// `style.toml` and, if it needs any, a `fonts` folder.
+    pub fn read(folder: &Path, cx: &App) -> Result<Self> {
+        let path = folder.join("style.toml");
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("couldn't read {}", path.display()))?;
+        Self::parse(&text, fonts(folder)?, cx).with_context(|| format!("in {}", path.display()))
+    }
+
+    fn parse(text: &str, fonts: Vec<Cow<'static, [u8]>>, cx: &App) -> Result<Self> {
+        let style: Self = toml::from_str(text)?;
+        if !fonts.is_empty() {
+            cx.text_system().add_fonts(fonts)?;
+        }
+        let known = cx.text_system().all_font_names();
+        for name in style.fonts() {
+            // Say so, or it would quietly look like another font.
+            if !known.iter().any(|font| font == name) {
+                eprintln!(
+                    "trilith: the style {} uses the font \"{name}\", which isn't in its fonts \
+                     folder or installed",
+                    style.name
+                );
+            }
+        }
+        Ok(style)
+    }
+
+    fn fonts(&self) -> impl Iterator<Item = &String> {
+        let texts = &self.text;
+        let types = [
+            &texts.hero,
+            &texts.title,
+            &texts.body,
+            &texts.label,
+            &texts.quiet,
+        ];
+        std::iter::once(&self.font).chain(types.into_iter().filter_map(|kind| kind.font.as_ref()))
+    }
+
+    pub fn text(&self, role: Role) -> &Type {
+        match role {
+            Role::Hero => &self.text.hero,
+            Role::Title => &self.text.title,
+            Role::Body => &self.text.body,
+            Role::Label => &self.text.label,
+            Role::Quiet => &self.text.quiet,
+        }
+    }
+}
+
+/// Every font file in the `fonts` folder of a style or design.
+pub fn fonts(folder: &Path) -> Result<Vec<Cow<'static, [u8]>>> {
+    let Ok(entries) = std::fs::read_dir(folder.join("fonts")) else {
+        return Ok(Vec::new());
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| is_font(path))
+        .map(|path| {
+            let bytes = std::fs::read(&path)
+                .with_context(|| format!("couldn't read {}", path.display()))?;
+            Ok(Cow::Owned(bytes))
+        })
+        .collect()
+}
+
+fn is_font(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| ["ttf", "otf", "ttc"].contains(&extension.to_lowercase().as_str()))
+}
+
+/// Checks the style in `folder` and copies it to where styles are looked up.
+pub fn install(folder: &Path) -> Result<()> {
+    let folder = folder.canonicalize()?;
+    let id = folder.file_name().context("a style needs a folder")?;
+    let text = std::fs::read_to_string(folder.join("style.toml"))?;
+    let style: Style = toml::from_str(&text)
+        .with_context(|| format!("in {}", folder.join("style.toml").display()))?;
+    let place = crate::config::data().join("styles").join(id);
+    std::fs::create_dir_all(place.join("fonts"))?;
+    let mut count = 0;
+    for entry in std::fs::read_dir(folder.join("fonts"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        // Licences come along with the fonts.
+        std::fs::copy(entry.path(), place.join("fonts").join(entry.file_name()))?;
+        count += usize::from(is_font(&entry.path()));
+    }
+    std::fs::write(place.join("style.toml"), text)?;
+    println!("Installed the style {} with {count} fonts.", style.name);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn built_in_styles_parse() {
+        for BuiltIn { id, text, fonts } in BUILT_IN {
+            assert!(!fonts.is_empty());
+            toml::from_str::<Style>(text).unwrap_or_else(|error| panic!("{id}: {error}"));
+        }
+    }
+}

@@ -1,0 +1,6 @@
+id = "day"
+for = "clock"
+facts = 1
+name = "Day"
+about = "The sun crosses the sky as the day goes by."
+sizes = ["4x2", "4x4", "2x2"]

@@ -1,0 +1,6 @@
+id = "dial"
+for = "clock"
+facts = 1
+name = "Dial"
+about = "A round face with hands that tick."
+sizes = ["2x2", "4x4"]

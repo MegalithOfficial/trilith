@@ -1,0 +1,11 @@
+id = "disk"
+name = "Disk"
+about = "See how much space is left."
+sizes = ["2x2"]
+
+[permissions]
+system = ["disk"]
+
+[settings.path]
+label = "Folder"
+default = "/home"
