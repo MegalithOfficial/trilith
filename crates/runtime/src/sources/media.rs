@@ -3,7 +3,11 @@ use crate::{
     sources::Pictures,
 };
 use anyhow::{Context, Result};
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+use tokio::sync::Notify;
 use zbus::{
     blocking::{Connection, Proxy},
     zvariant::{Array, OwnedValue, Value},
@@ -79,7 +83,7 @@ fn seconds(value: Option<&OwnedValue>) -> f32 {
     }
 }
 
-pub fn now_playing(pictures: &Pictures) -> Result<Option<Track>> {
+pub fn now_playing(pictures: &Arc<Pictures>, loaded: &Arc<Notify>) -> Result<Option<Track>> {
     let connection = connection()?;
     let Some((name, properties)) = current(&connection)? else {
         return Ok(None);
@@ -97,7 +101,7 @@ pub fn now_playing(pictures: &Pictures) -> Result<Option<Track>> {
         player: name.trim_start_matches(PREFIX).to_owned(),
         title,
         artist: text(metadata.get("xesam:artist")),
-        cover: pictures.cover(&text(metadata.get("mpris:artUrl"))),
+        cover: pictures.cover(&text(metadata.get("mpris:artUrl")), loaded),
         position: seconds(properties.get("Position")),
         length: seconds(metadata.get("mpris:length")),
         playing: text(properties.get("PlaybackStatus")) == "Playing",

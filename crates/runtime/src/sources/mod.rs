@@ -1,4 +1,5 @@
 pub mod media;
+mod pictures;
 mod system;
 
 use crate::{
@@ -18,6 +19,8 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{Notify, watch};
+
+pub use pictures::Pictures;
 
 pub type Latest = Option<Result<Value, String>>;
 
@@ -94,7 +97,7 @@ impl Sources {
             again: again.clone(),
             task: Mutex::default(),
         });
-        let (read, wait) = self.reader(source, widget, instance);
+        let (read, wait) = self.reader(source, widget, instance, &again);
         let task = tokio::spawn(run(Arc::downgrade(&feed), again, read, wait, {
             let remember = matches!(source, Source::Http(_));
             let (storage, key) = (self.storage.clone(), key.clone());
@@ -122,7 +125,13 @@ impl Sources {
         )))
     }
 
-    fn reader(&self, source: &Source, widget: &Manifest, instance: &str) -> (Read, Wait) {
+    fn reader(
+        &self,
+        source: &Source,
+        widget: &Manifest,
+        instance: &str,
+        again: &Arc<Notify>,
+    ) -> (Read, Wait) {
         let seconds = |seconds| Wait::Every(Duration::from_secs(seconds));
         match source.clone() {
             Source::Clock(tick) => (
@@ -167,9 +176,9 @@ impl Sources {
                 seconds(5),
             ),
             Source::Media => {
-                let pictures = self.pictures.clone();
+                let (pictures, again) = (self.pictures.clone(), again.clone());
                 (
-                    Box::new(move || media::now_playing(&pictures).map(Value::Media)),
+                    Box::new(move || media::now_playing(&pictures, &again).map(Value::Media)),
                     seconds(1),
                 )
             }
@@ -331,48 +340,6 @@ fn moment() -> Moment {
         days_in_month: next
             .and_then(|next| next.pred_opt())
             .map_or(31, |last| last.day() as u8),
-    }
-}
-
-/// Widgets only get the number of a picture, never its bytes.
-#[derive(Default)]
-pub struct Pictures(Mutex<Vec<Picture>>);
-
-/// Its address, its number and its bytes.
-type Picture = (String, u64, Arc<Vec<u8>>);
-
-impl Pictures {
-    const MOST: usize = 32;
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Picture>> {
-        self.0.lock().expect("nothing panics while holding this")
-    }
-
-    pub fn get(&self, id: u64) -> Option<Arc<Vec<u8>>> {
-        let pictures = self.lock();
-        let (.., bytes) = pictures.iter().find(|(_, number, _)| *number == id)?;
-        Some(bytes.clone())
-    }
-
-    pub(crate) fn cover(&self, url: &str) -> Option<u64> {
-        use std::hash::{DefaultHasher, Hash, Hasher};
-        if url.is_empty() {
-            return None;
-        }
-        if let Some((_, id, bytes)) = self.lock().iter().find(|(known, ..)| known == url) {
-            return (!bytes.is_empty()).then_some(*id);
-        }
-        let bytes = web::picture(url).unwrap_or_default();
-        let mut hasher = DefaultHasher::new();
-        url.hash(&mut hasher);
-        let id = hasher.finish();
-        let found = !bytes.is_empty();
-        let mut pictures = self.lock();
-        if pictures.len() >= Self::MOST {
-            pictures.remove(0);
-        }
-        pictures.push((url.to_owned(), id, Arc::new(bytes)));
-        found.then_some(id)
     }
 }
 
