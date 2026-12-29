@@ -56,10 +56,16 @@ impl Widget for Music {
             ]
             .into();
         }
-        let times = format!("{} of {}", time(track.position), time(track.length));
+        let progress = row![level(part).grow(), text(time(track.position)).quiet()];
         row![
-            cover.grow(),
-            col![names(), text(times).quiet(), spacer(), buttons()].grow(),
+            cover,
+            col![
+                names(),
+                spacer(),
+                progress.align(Align::Center),
+                row![spacer(), buttons(), spacer()]
+            ]
+            .grow(),
         ]
         .into()
     }

@@ -260,6 +260,8 @@ impl Draw<'_> {
         let mut outer = div().flex().flex_col().min_w_0();
         if node.grow {
             outer = outer.flex_1().min_h_0();
+        } else if matches!(node.part, Part::Image(_)) {
+            outer = outer.h_full().flex_none().aspect_square();
         }
         self.pressable(outer.child(content), node.press)
     }
