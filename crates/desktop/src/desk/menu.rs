@@ -32,6 +32,7 @@ enum Act {
     More,
     Arrange,
     Remove,
+    Quit,
 }
 
 enum Row {
@@ -248,6 +249,8 @@ impl Menu {
         rows.push(Row::Plain("More…".into(), Act::More));
         rows.push(Row::Plain("Edit desktop".into(), Act::Arrange));
         rows.push(Row::Plain("Remove".into(), Act::Remove));
+        rows.push(Row::Line);
+        rows.push(Row::Plain("Quit Trilith".into(), Act::Quit));
         rows
     }
 
@@ -306,6 +309,10 @@ impl Menu {
             }
             Act::Arrange => {
                 cx.defer(arrange::open);
+                return;
+            }
+            Act::Quit => {
+                cx.quit();
                 return;
             }
             Act::Remove => {

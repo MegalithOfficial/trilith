@@ -4,6 +4,7 @@ mod config;
 mod desk;
 mod dev;
 mod packages;
+mod startup;
 mod tile;
 mod ui;
 
@@ -18,13 +19,14 @@ fn main() -> Result<()> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     if matches!(
         arguments.first().map(String::as_str),
-        None | Some("arrange" | "dev")
+        None | Some("run" | "arrange" | "quit" | "dev")
     ) {
         desk::x11::choose()?;
     }
     match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        [] if remote::send("open").is_ok() => return Ok(()),
-        [] => {}
+        [] | ["run"] if remote::send("open").is_ok() => return Ok(()),
+        [] if startup::detach()? => return Ok(()),
+        [] | ["run"] => {}
         ["--version"] => {
             println!("trilith {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
@@ -38,9 +40,10 @@ fn main() -> Result<()> {
             return publish::pack(&arguments[1..], Path::new("dist"));
         }
         ["arrange"] => return remote::send("arrange"),
+        ["quit"] => return remote::send("quit"),
         ["dev", ref rest @ ..] if !rest.is_empty() => return dev::run(rest),
         _ => bail!(
-            "usage:\n  trilith\n  trilith arrange\n  trilith install <folder>…\n  trilith pack <folder>…\n  trilith dev <folder> [--style <id>] \
+            "usage:\n  trilith\n  trilith run\n  trilith arrange\n  trilith quit\n  trilith install <folder>…\n  trilith pack <folder>…\n  trilith dev <folder> [--style <id>] \
              [--size 4x2]… [--set name=value]…\n  trilith --version"
         ),
     }

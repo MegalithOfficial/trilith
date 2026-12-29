@@ -119,22 +119,21 @@ pub fn height(size: Size) -> f32 {
     f32::from(size.rows) * PITCH - GAP
 }
 
-fn dir(variable: &str, fallback: &str) -> PathBuf {
+pub fn dir(variable: &str, fallback: &str) -> PathBuf {
     std::env::var_os(variable)
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .unwrap_or_else(|| {
             PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(fallback)
         })
-        .join("trilith")
 }
 
 pub fn state() -> PathBuf {
-    dir("XDG_STATE_HOME", ".local/state")
+    dir("XDG_STATE_HOME", ".local/state").join("trilith")
 }
 
 pub fn data() -> PathBuf {
-    dir("XDG_DATA_HOME", ".local/share")
+    dir("XDG_DATA_HOME", ".local/share").join("trilith")
 }
 
 /// `/usr/share/trilith` for `/usr/bin/trilith`, and the same relative to the
@@ -147,7 +146,7 @@ pub fn shared() -> Option<PathBuf> {
 
 impl Config {
     pub fn path() -> PathBuf {
-        dir("XDG_CONFIG_HOME", ".config").join("config.toml")
+        dir("XDG_CONFIG_HOME", ".config").join("trilith/config.toml")
     }
 
     /// A file that doesn't parse is an error. Falling back to the defaults

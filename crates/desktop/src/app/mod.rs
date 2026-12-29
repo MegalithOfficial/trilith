@@ -19,6 +19,7 @@ use crate::{
         self,
         bundle::{self, Kind},
     },
+    startup,
     ui::{self, Colors, input::TextInput},
 };
 use anyhow::Context as _;
@@ -77,6 +78,7 @@ pub struct Shell {
     uninstalling: bool,
     problem: Option<SharedString>,
     newer: Option<Version>,
+    at_login: bool,
     focus: FocusHandle,
     scroll: ScrollHandle,
     _tasks: [Task<()>; 3],
@@ -224,6 +226,7 @@ impl Shell {
             uninstalling: false,
             problem: None,
             newer: None,
+            at_login: false,
             focus,
             scroll: ScrollHandle::new(),
             _tasks: [painting, ticking, looking],
@@ -237,6 +240,7 @@ impl Shell {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
+        self.at_login = startup::at_login();
         self.items = packages::widgets()
             .into_iter()
             .map(|manifest| Item {

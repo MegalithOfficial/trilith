@@ -4,6 +4,8 @@ use gpui::{AnyElement, MouseButton};
 
 const THUMB: f32 = 46.;
 
+const AT_LOGIN: &str = "at login";
+
 impl Shell {
     pub(super) fn header(
         &self,
@@ -218,6 +220,34 @@ impl Shell {
                     .child(icon("arrow-circle-up", 17., colors.accent))
                     .child(format!("Trilith {version} is available"))
             }))
+            .child(
+                div()
+                    .id("at-login")
+                    .mx(px(12.))
+                    .mb(px(8.))
+                    .px(px(12.))
+                    .py(px(8.))
+                    .rounded(px(9.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .hover(|style| style.bg(colors.hover))
+                    .on_click(cx.listener(|shell, _, _, cx| {
+                        shell.flipped = Some(AT_LOGIN.into());
+                        if let Err(error) = startup::set_at_login(!shell.at_login) {
+                            eprintln!("trilith: couldn't change what starts at login: {error:#}");
+                        }
+                        shell.at_login = startup::at_login();
+                        cx.notify();
+                    }))
+                    .child("Start at login")
+                    .child(ui::switch(
+                        AT_LOGIN,
+                        self.at_login,
+                        self.flipped.as_deref() == Some(AT_LOGIN),
+                        colors,
+                    )),
+            )
             .child(
                 div().px(px(12.)).pb(px(12.)).child(
                     self.button("edit-desktop", "Edit desktop", colors.hover, colors.ink)

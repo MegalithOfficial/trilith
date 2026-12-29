@@ -734,6 +734,7 @@ pub fn start(cx: &mut App) -> Result<()> {
             cx.update(|cx| match command.as_str() {
                 "arrange" => arrange::open(cx),
                 "open" => app::open(None, cx),
+                "quit" => cx.quit(),
                 other => eprintln!("trilith: what is {other:?}?"),
             });
         }
