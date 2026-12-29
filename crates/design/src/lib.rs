@@ -508,6 +508,15 @@ impl Layer {
         self
     }
 
+    /// Rounds the corners of the [`clip`](Self::clip). They only cut blocks and
+    /// pictures, not text or paths.
+    pub fn clip_radius(mut self, radius: f32) -> Self {
+        if let Some(clip) = &mut self.wire.clip {
+            clip.radius = round(radius);
+        }
+        self
+    }
+
     /// Shows only what is inside this rectangle, which doesn't turn. A group
     /// scrolls if something to press is below it.
     pub fn clip(mut self, left: f32, top: f32, width: f32, height: f32) -> Self {

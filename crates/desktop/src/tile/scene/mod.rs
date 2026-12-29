@@ -172,8 +172,12 @@ impl Stage {
             let values = std::array::from_fn(|index| moving.values[index].position + by[index]);
             let parent = layer.parent.map_or(start, |parent| placed[parent as usize]);
             let mut place = parent.inside(values);
-            if let Some(clip) = &layer.clip {
-                let clip = place.bounds(clip);
+            if let Some(block) = &layer.clip {
+                let clip = place.bounds(block);
+                let round = corners(block, place.scale.abs());
+                if round.max() > px(0.) {
+                    place.round = Some((clip, round));
+                }
                 place.clip = Some(place.clip.map_or(clip, |outer| outer.intersect(&clip)));
                 place.y -= self.scrolled.get(key).copied().unwrap_or(0.);
             }
@@ -231,6 +235,9 @@ impl Stage {
                             let mut place = place;
                             place.x += f32::from(bounds.origin.x);
                             place.y += f32::from(bounds.origin.y);
+                            if let Some((clip, _)) = &mut place.round {
+                                clip.origin += bounds.origin;
+                            }
                             let clip = place.clip.map(|clip| gpui::ContentMask {
                                 bounds: Bounds::new(clip.origin + bounds.origin, clip.size),
                             });
@@ -651,6 +658,34 @@ mod tests {
         assert_eq!(at(&layer, by), 20.);
         let by = layer.cycle(None);
         assert_eq!(at(&layer, by), 20.);
+    }
+
+    #[test]
+    fn round_clips_only_round_their_own_corners() {
+        let clip = Bounds::new(point(px(0.), px(0.)), size(px(100.), px(100.)));
+        let place = Placed {
+            x: 50.,
+            y: -20.,
+            round: Some((clip, Corners::all(px(28.)))),
+            ..Placed::START
+        };
+        let block = Block {
+            left: 0.,
+            top: 0.,
+            width: 90.,
+            height: 90.,
+            radius: wire::Corners {
+                top_left: 0.,
+                top_right: 0.,
+                bottom_right: 0.,
+                bottom_left: 9.,
+            },
+        };
+        let (shown, corners) = place.cut(&block);
+        assert_eq!(shown.size, size(px(50.), px(70.)));
+        assert_eq!(corners.top_right, px(28.));
+        assert_eq!(corners.bottom_left, px(9.));
+        assert_eq!(corners.bottom_right, px(0.));
     }
 
     #[test]

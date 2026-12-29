@@ -108,6 +108,7 @@ pub(super) struct Placed {
     pub(super) opacity: f32,
     pub(super) drawn: f32,
     pub(super) clip: Option<Bounds<Pixels>>,
+    pub(super) round: Option<(Bounds<Pixels>, Corners<Pixels>)>,
 }
 
 impl Placed {
@@ -119,6 +120,7 @@ impl Placed {
         opacity: 1.,
         drawn: 1.,
         clip: None,
+        round: None,
     };
 
     pub(super) fn inside(self, [x, y, turn, scale, opacity, drawn]: [f32; 6]) -> Self {
@@ -131,6 +133,7 @@ impl Placed {
             opacity: self.opacity * opacity.clamp(0., 1.),
             drawn: drawn.clamp(0., 1.),
             clip: self.clip,
+            round: self.round,
         }
     }
 
@@ -152,6 +155,33 @@ impl Placed {
             ),
             size(px(block.width * scale), px(block.height * scale)),
         )
+    }
+
+    /// The block as far as a round clip lets it show.
+    pub(super) fn cut(&self, block: &Block) -> (Bounds<Pixels>, Corners<Pixels>) {
+        let (bounds, own) = (self.bounds(block), corners(block, self.scale.abs()));
+        let Some((clip, round)) = self.round else {
+            return (bounds, own);
+        };
+        let shown = bounds.intersect(&clip);
+        let corner = |at: fn(&Bounds<Pixels>) -> Point<Pixels>, own, round| {
+            let near = |other: Point<Pixels>| {
+                let away = at(&shown) - other;
+                away.x.abs() < px(0.1) && away.y.abs() < px(0.1)
+            };
+            match (near(at(&clip)), near(at(&bounds))) {
+                (true, _) => round,
+                (_, true) => own,
+                _ => px(0.),
+            }
+        };
+        let corners = Corners {
+            top_left: corner(|b| b.origin, own.top_left, round.top_left),
+            top_right: corner(|b| b.top_right(), own.top_right, round.top_right),
+            bottom_right: corner(|b| b.bottom_right(), own.bottom_right, round.bottom_right),
+            bottom_left: corner(|b| b.bottom_left(), own.bottom_left, round.bottom_left),
+        };
+        (shown, corners)
     }
 
     pub(super) fn is_straight(&self) -> bool {

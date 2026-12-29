@@ -45,14 +45,20 @@ pub(super) fn paint(
                 && (block.left + block.width / 2.).abs() < 0.01
                 && (block.top + block.height / 2.).abs() < 0.01;
             if let (Some(image), true) = (image, place.is_straight() || round) {
+                let (shown, corners) = place.cut(block);
                 let bounds = place.bounds(block);
-                let corners = corners(block, place.scale.abs());
-                let _ = window.paint_image(bounds, bounds, corners, image.clone(), 0, false);
+                let _ = window.paint_image(shown, bounds, corners, image.clone(), 0, false);
             } else if let Some(fill) = &layer.fill {
                 if place.is_straight() || round {
-                    let quad = gpui::fill(place.bounds(block), background(fill, place.turn))
-                        .corner_radii(corners(block, place.scale.abs()));
-                    window.paint_quad(quad);
+                    let (bounds, corners) = match fill {
+                        Paint::Solid(_) => place.cut(block),
+                        // Cutting it would squeeze the gradient.
+                        Paint::Gradient(_) => {
+                            (place.bounds(block), corners(block, place.scale.abs()))
+                        }
+                    };
+                    let quad = gpui::fill(bounds, background(fill, place.turn));
+                    window.paint_quad(quad.corner_radii(corners));
                 } else {
                     shape(&outline(block), place, fill, FillRule::EvenOdd, window);
                 }
@@ -99,7 +105,7 @@ pub(super) fn paint(
                 };
                 let picture =
                     Bounds::centered_at(bounds.center(), size(px(w * across), px(h * down)));
-                let corners = corners(&shown.block, place.scale.abs());
+                let (bounds, corners) = place.cut(&shown.block);
                 let _ = window.paint_image(bounds, picture, corners, image.clone(), 0, false);
             } else if let Some(fill) = &layer.fill {
                 shape(
