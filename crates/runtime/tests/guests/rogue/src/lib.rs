@@ -6,6 +6,7 @@ use trilith::prelude::*;
 struct Rogue {
     said: String,
     clicks: u32,
+    woken: bool,
 }
 
 #[derive(Clone, Deserialize)]
@@ -13,6 +14,7 @@ enum Msg {
     Try(String),
     Said(String),
     Click,
+    Woken,
 }
 
 fn outcome<T, E: std::fmt::Display>(result: Result<T, E>) -> String {
@@ -30,11 +32,16 @@ impl Widget for Rogue {
         Self {
             said: "ready".into(),
             clicks: 0,
+            woken: false,
         }
     }
 
     fn data(&self) -> Source<Moment> {
         clock::minutes()
+    }
+
+    fn follow(&mut self, _: &Moment, cx: &mut Cx<Msg>) {
+        cx.spawn(async { Msg::Woken });
     }
 
     fn view(&self, _: &Moment, _: Size) -> View<Msg> {
@@ -50,6 +57,10 @@ impl Widget for Rogue {
         let attempt = match message {
             Msg::Click => {
                 self.clicks += 1;
+                return;
+            }
+            Msg::Woken => {
+                self.woken = true;
                 return;
             }
             Msg::Said(said) => {
@@ -79,6 +90,7 @@ impl Widget for Rogue {
             "hang" => loop {
                 std::hint::black_box(0);
             },
+            "woken" => self.woken.to_string(),
             "panic" => panic!("on purpose"),
             "slow" => {
                 cx.spawn(async {

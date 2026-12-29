@@ -430,6 +430,9 @@ interface host {
   redraw: func();
   /// Fetch a source again now.
   refresh: func(source: u32);
+  /// Calls `act` with the highest message there is, for work that starts
+  /// without a click. It isn't allowed what a click allows.
+  wake: func();
 
   open: func(url: string) -> result<_, string>;
   copy: func(text: string);

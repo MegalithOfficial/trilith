@@ -35,6 +35,7 @@ pub struct Host {
     pub(super) events: mpsc::UnboundedSender<(Arc<str>, Event)>,
     pub(super) feeds: Vec<Option<Arc<Feed>>>,
     pub(super) redraw: Arc<Notify>,
+    pub(super) wake: Arc<Notify>,
     pub(super) clicked: Option<Instant>,
     pub(super) changed: Vec<(String, Setting)>,
 }
@@ -77,6 +78,11 @@ impl host::Host for Host {
 
     fn redraw(&mut self) -> wasmtime::Result<()> {
         self.redraw.notify_one();
+        Ok(())
+    }
+
+    fn wake(&mut self) -> wasmtime::Result<()> {
+        self.wake.notify_one();
         Ok(())
     }
 

@@ -48,7 +48,7 @@ pub async fn serve(
     inbox: &mut mpsc::UnboundedReceiver<Order>,
     look: &mut Look,
     settings: Vec<(String, Setting)>,
-    redraw: &Notify,
+    (redraw, wake): (&Notify, &Notify),
 ) -> Result<End> {
     widget.call_start(accessor, settings).await?;
     let wanted = widget.call_sources(accessor).await?;
@@ -152,6 +152,11 @@ pub async fn serve(
                 done?;
             }
             _ = redraw.notified() => draw = true,
+            _ = wake.notified(), if tasks.len() < MOST_TASKS => {
+                tasks.push(Box::pin(async move {
+                    Ok(widget.call_act(accessor, u32::MAX, None).await?)
+                }));
+            }
         }
         let changed = accessor.with(|mut access| std::mem::take(&mut access.get().changed));
         if !changed.is_empty() {

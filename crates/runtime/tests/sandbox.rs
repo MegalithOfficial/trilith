@@ -358,3 +358,10 @@ fn a_design_does_not_hide_that_there_is_no_data() {
         "{tree:?}"
     );
 }
+
+#[test]
+fn new_data_can_start_work_without_a_click() {
+    let bench = bench();
+    let widget = rogue(&bench, "");
+    assert_eq!(attempt(&widget, "woken"), "true");
+}

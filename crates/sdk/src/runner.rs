@@ -3,9 +3,11 @@ use crate::{
     bindings::{self, Setting, Value, trilith::widget::host},
     notice,
 };
-use std::{cell::RefCell, collections::VecDeque};
+use std::{cell::RefCell, collections::VecDeque, future::poll_fn, task::Poll};
 
 const REMEMBERED_VIEWS: usize = 8;
+/// What the runtime sends after `wake`.
+const AWAKE: u32 = u32::MAX;
 
 struct Running<W: Widget> {
     widget: W,
@@ -17,6 +19,8 @@ struct Running<W: Widget> {
     /// the view they were made on has been replaced.
     handlers: VecDeque<Handlers<W::Msg>>,
     shown: Option<bindings::View>,
+    /// Work for when the runtime calls back after `wake`.
+    waiting: Vec<Task<W::Msg>>,
 }
 
 #[doc(hidden)]
@@ -49,6 +53,7 @@ impl<W: Widget> Runner<W> {
             problem: None,
             handlers: VecDeque::new(),
             shown: None,
+            waiting: Vec::new(),
         });
     }
 
@@ -74,6 +79,12 @@ impl<W: Widget> Runner<W> {
             match (running.source.read)(&mut values.into_iter()) {
                 Ok(data) => {
                     running.widget.updated(&data);
+                    let mut cx = Cx { tasks: Vec::new() };
+                    running.widget.follow(&data, &mut cx);
+                    if !cx.tasks.is_empty() {
+                        running.waiting.append(&mut cx.tasks);
+                        host::wake();
+                    }
                     running.data = Some(data);
                     running.problem = None;
                 }
@@ -124,6 +135,9 @@ impl<W: Widget> Runner<W> {
     }
 
     pub fn press(&self, message: u32, text: Option<String>) -> Vec<Task<W::Msg>> {
+        if message == AWAKE {
+            return self.with(|running| std::mem::take(&mut running.waiting));
+        }
         let message = self.with(|running| {
             running
                 .handlers
@@ -152,11 +166,26 @@ impl<W: Widget> Runner<W> {
     }
 
     pub async fn finish(&self, mut waiting: Vec<Task<W::Msg>>) {
-        while let Some(task) = waiting.pop() {
-            if let Some(message) = task.await {
-                waiting.extend(self.message(message));
+        poll_fn(|cx| {
+            let mut index = 0;
+            while let Some(task) = waiting.get_mut(index) {
+                match task.as_mut().poll(cx) {
+                    Poll::Pending => index += 1,
+                    Poll::Ready(message) => {
+                        drop(waiting.swap_remove(index));
+                        if let Some(message) = message {
+                            waiting.extend(self.message(message));
+                        }
+                    }
+                }
             }
-        }
+            if waiting.is_empty() {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await;
     }
 
     pub fn message(&self, message: W::Msg) -> Vec<Task<W::Msg>> {

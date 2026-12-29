@@ -99,6 +99,10 @@ pub trait Widget: Sized + 'static {
     /// that may be gone now.
     fn updated(&mut self, _data: &Self::Data) {}
 
+    /// Like [`updated`](Self::updated), for data that something slow follows
+    /// from, such as a request about the song that is playing.
+    fn follow(&mut self, _data: &Self::Data, _cx: &mut Cx<Self::Msg>) {}
+
     fn act(&mut self, _message: Self::Msg, _data: &Self::Data, _cx: &mut Cx<Self::Msg>) {}
 }
 

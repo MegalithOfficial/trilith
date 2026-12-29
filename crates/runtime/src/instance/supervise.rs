@@ -108,7 +108,7 @@ async fn run(
     settings: &BTreeMap<String, Setting>,
     output: MemoryOutputPipe,
 ) -> Result<End> {
-    let redraw = Arc::new(Notify::new());
+    let (redraw, wake) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
     let mut store = Store::new(
         &plan.engine,
         Host {
@@ -122,6 +122,7 @@ async fn run(
             events: plan.events.clone(),
             feeds: Vec::new(),
             redraw: redraw.clone(),
+            wake: wake.clone(),
             clicked: None,
             changed: Vec::new(),
         },
@@ -149,7 +150,16 @@ async fn run(
             .await?;
         store
             .run_concurrent(async |accessor| {
-                serve(plan, &widget, accessor, inbox, look, settings, &redraw).await
+                serve(
+                    plan,
+                    &widget,
+                    accessor,
+                    inbox,
+                    look,
+                    settings,
+                    (&redraw, &wake),
+                )
+                .await
             })
             .await?
     };
