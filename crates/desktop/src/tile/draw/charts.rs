@@ -2,11 +2,13 @@ use super::*;
 
 impl Draw<'_> {
     pub(super) fn bar(&mut self, level: f32, fill: Hsla) -> AnyElement {
-        let inner = div().h_full().rounded_full().bg(fill);
         let track = self.track();
         let line = self.style.tile.gauge == Gauge::Line;
+        let height = self.scale * if line { 2. } else { 8. };
+        let inner = filling(height / 2., fill).h_full();
         div()
-            .h(self.px(if line { 2. } else { 8. }))
+            .relative()
+            .h(px(height))
             .w_full()
             .flex_none()
             .rounded_full()
@@ -165,7 +167,7 @@ impl Draw<'_> {
                         } else {
                             text
                         };
-                        if column == 6 {
+                        if column == 6 || day + 1 == i32::from(month.today) {
                             text.rounded_r(radius)
                         } else {
                             text

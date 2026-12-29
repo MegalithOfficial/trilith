@@ -37,13 +37,7 @@ impl Draw<'_> {
     }
 
     pub(super) fn column(&mut self, item: &Item) -> AnyElement {
-        let fill = div()
-            .absolute()
-            .left_0()
-            .right_0()
-            .bottom_0()
-            .bg(self.fill(item.tone));
-        let fill = fill.rounded(self.px(6.));
+        let fill = filling(6. * self.scale, self.fill(item.tone)).w_full();
         let fill = self.animate(item.level.unwrap_or(0.), fill, |fill, level| {
             fill.h(relative(level))
         });
@@ -110,16 +104,9 @@ impl Draw<'_> {
             }
             Some(level) => {
                 let ruled = look.level == Gauge::Line;
-                let fill = div()
-                    .absolute()
-                    .left_0()
-                    .bottom_0()
-                    .map(|fill| match ruled {
-                        true => fill.h(self.px(2.)),
-                        false => fill.top_0(),
-                    })
-                    .rounded(px(look.radius))
-                    .bg(self.fill(item.tone));
+                let height = if ruled { 2. * self.scale } else { look.height };
+                let fill = filling(look.radius.min(height / 2.), self.fill(item.tone));
+                let fill = fill.h(px(height));
                 line = line.child(self.animate(level, fill, |fill, level| fill.w(relative(level))));
             }
             None if item.tone != Tone::Plain && boxed => {

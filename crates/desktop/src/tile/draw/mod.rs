@@ -53,6 +53,26 @@ fn is_light(color: Hsla) -> bool {
     0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b > ON_ACCENT_MIN
 }
 
+/// The part of a bar that is full. GPUI gives a shape that is too short for its
+/// corners smaller ones, which don't fit the bar, so this cuts off a longer one.
+fn filling(radius: f32, fill: Hsla) -> gpui::Div {
+    let shape = div()
+        .absolute()
+        .left_0()
+        .bottom_0()
+        .size_full()
+        .min_w(px(2. * radius))
+        .min_h(px(2. * radius))
+        .rounded(px(radius))
+        .bg(fill);
+    div()
+        .absolute()
+        .left_0()
+        .bottom_0()
+        .overflow_hidden()
+        .child(shape)
+}
+
 impl Draw<'_> {
     fn icon(&self, name: &str, size: f32, color: Hsla) -> Svg {
         match self.icons.get(name) {
@@ -169,17 +189,22 @@ impl Draw<'_> {
             let fill = self.fill(tree.tile.tone);
             match look.gauge {
                 Gauge::Fill | Gauge::Column => {
-                    /* GPUI only clips to rectangles, so the filling is rounded
-                    as well. */
-                    let (height, radius) = (self.height, look.radius);
-                    let bar = div().absolute().left_0().right_0().bottom_0().bg(fill);
-                    tile = tile.child(self.animate(level, bar, move |bar, level| {
-                        let filled = level * height;
-                        let top = (radius - (height - filled)).max(0.);
-                        bar.h(px(filled))
-                            .rounded_b(px(radius.min(filled)))
-                            .rounded_t(px(top))
-                    }));
+                    // As tall as the tile, so it fits the corners at any level.
+                    let whole = div()
+                        .absolute()
+                        .bottom_0()
+                        .w_full()
+                        .h(px(self.height))
+                        .rounded(px(look.radius))
+                        .bg(fill);
+                    let bar = div()
+                        .absolute()
+                        .bottom_0()
+                        .w_full()
+                        .overflow_hidden()
+                        .child(whole);
+                    tile =
+                        tile.child(self.animate(level, bar, |bar, level| bar.h(relative(level))));
                 }
                 Gauge::Pie => {
                     let size = (self.height * 0.58).min(self.width * 0.42);
