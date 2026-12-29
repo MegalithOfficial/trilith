@@ -9,11 +9,19 @@ permissions:
 
 jobs:
   archive:
-    name: Linux archive
-    runs-on: ubuntu-24.04
+    name: Linux archive for ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
     # Its glibc is the oldest one the archive runs on.
     container: ubuntu:22.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
     defaults:
       run:
         shell: bash
@@ -33,21 +41,22 @@ jobs:
       - run: packaging/build.sh
       - uses: actions/upload-artifact@v7
         with:
-          name: trilith-linux-x86_64
+          name: trilith-linux-${{ matrix.arch }}
           path: dist/*.tar.gz
           if-no-files-found: error
           retention-days: 14
 
   install:
-    name: Install on ${{ matrix.image }}
+    name: Install on ${{ matrix.system.image }} (${{ matrix.arch }})
     needs: archive
-    runs-on: ubuntu-24.04
-    container: ${{ matrix.image }}
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    container: ${{ matrix.system.image }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        include:
+        arch: [x86_64, aarch64]
+        system:
           - image: ubuntu:22.04
             setup: apt-get update && apt-get install -y libxkbcommon-x11-0
           - image: debian:12
@@ -57,10 +66,10 @@ jobs:
           - image: opensuse/tumbleweed
             setup: zypper --non-interactive install tar gzip libxkbcommon-x11-0
     steps:
-      - run: ${{ matrix.setup }}
+      - run: ${{ matrix.system.setup }}
       - uses: actions/download-artifact@v8
         with:
-          name: trilith-linux-x86_64
+          name: trilith-linux-${{ matrix.arch }}
       - run: |
           tar -xzf trilith-*.tar.gz
           cd trilith-*/
@@ -70,6 +79,7 @@ jobs:
           test ! -e "$HOME/.local/lib/trilith"
 
   arch:
+    # Arch has no image for ARM.
     name: Arch package
     needs: archive
     runs-on: ubuntu-24.04

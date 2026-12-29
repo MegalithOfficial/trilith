@@ -32,7 +32,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: trilith-linux-x86_64
+          pattern: trilith-linux-*
+          merge-multiple: true
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -124,12 +125,15 @@ jobs:
       - if: steps.key.outputs.there
         uses: actions/download-artifact@v8
         with:
-          name: trilith-linux-x86_64
+          pattern: trilith-linux-*
+          merge-multiple: true
       - if: steps.key.outputs.there
         name: Push the package
         run: |
           version=${GITHUB_REF_NAME#v}
-          sum=$(sha256sum "trilith-$version-linux-x86_64.tar.gz" | cut -d' ' -f1)
+          sum() { sha256sum "trilith-$version-linux-$1.tar.gz" | cut -d' ' -f1; }
+          x86_64=$(sum x86_64)
+          aarch64=$(sum aarch64)
 
           install -dm700 ~/.ssh
           install -m600 /dev/null ~/.ssh/aur
@@ -144,7 +148,8 @@ jobs:
 
           git clone ssh://aur@aur.archlinux.org/trilith-bin.git aur
           sed -e '/^# The release workflow/d' -e "s/^pkgver=.*/pkgver=$version/" \
-            -e "s/^sha256sums=.*/sha256sums=('$sum')/" packaging/aur/PKGBUILD > aur/PKGBUILD
+            -e "s/^sha256sums_x86_64=.*/sha256sums_x86_64=('$x86_64')/" \
+            -e "s/^sha256sums_aarch64=.*/sha256sums_aarch64=('$aarch64')/" packaging/aur/PKGBUILD > aur/PKGBUILD
           useradd builder
           chown -R builder aur
           info=$(cd aur && sudo -u builder makepkg --printsrcinfo)
