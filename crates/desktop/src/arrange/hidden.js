@@ -25,7 +25,8 @@ function restore() {
 }
 
 workspace.windowAdded.connect(window => {
-    if (window.pid === PROGRAM) {
+    // Widgets get their windows back before these close, and aren't docks.
+    if (window.pid === PROGRAM && window.dock) {
         ours.push(window);
         opened = true;
     }
