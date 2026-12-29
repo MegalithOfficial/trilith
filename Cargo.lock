@@ -712,7 +712,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "calendar"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "trilith",
 ]
@@ -830,7 +830,7 @@ dependencies = [
 
 [[package]]
 name = "clock"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "trilith",
@@ -838,7 +838,7 @@ dependencies = [
 
 [[package]]
 name = "clock-day"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "trilith-design",
@@ -846,7 +846,7 @@ dependencies = [
 
 [[package]]
 name = "clock-dial"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "trilith-design",
@@ -854,7 +854,7 @@ dependencies = [
 
 [[package]]
 name = "clock-poster"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "trilith-design",
@@ -947,7 +947,7 @@ dependencies = [
 
 [[package]]
 name = "contributions"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "trilith",
@@ -955,7 +955,7 @@ dependencies = [
 
 [[package]]
 name = "contributions-garden"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "trilith-design",
@@ -1441,7 +1441,7 @@ dependencies = [
 
 [[package]]
 name = "disk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "trilith",
 ]
@@ -1771,7 +1771,7 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "focus"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "trilith",
@@ -1779,7 +1779,7 @@ dependencies = [
 
 [[package]]
 name = "focus-pie"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "trilith-design",
@@ -3692,7 +3692,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "music"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "trilith",
@@ -3700,7 +3700,7 @@ dependencies = [
 
 [[package]]
 name = "music-cover"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "trilith-design",
@@ -3708,7 +3708,7 @@ dependencies = [
 
 [[package]]
 name = "music-dog"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "trilith-design",
@@ -5075,7 +5075,7 @@ dependencies = [
 
 [[package]]
 name = "reviews"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "trilith",
@@ -5083,7 +5083,7 @@ dependencies = [
 
 [[package]]
 name = "reviews-split"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "trilith-design",
@@ -5114,7 +5114,7 @@ dependencies = [
 
 [[package]]
 name = "rogue"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5123,7 +5123,7 @@ dependencies = [
 
 [[package]]
 name = "rogue-design"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "trilith-design",
@@ -5246,7 +5246,7 @@ dependencies = [
 
 [[package]]
 name = "sampler"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5255,7 +5255,7 @@ dependencies = [
 
 [[package]]
 name = "sampler-design"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "trilith-design",
@@ -5430,7 +5430,7 @@ dependencies = [
 
 [[package]]
 name = "servers"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "trilith",
@@ -5772,7 +5772,7 @@ dependencies = [
 
 [[package]]
 name = "system"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "trilith",
 ]
@@ -5803,7 +5803,7 @@ checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
 
 [[package]]
 name = "tasks"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "trilith",
@@ -6156,7 +6156,7 @@ checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 
 [[package]]
 name = "trilith"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -6167,7 +6167,7 @@ dependencies = [
 
 [[package]]
 name = "trilith-design"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6177,7 +6177,7 @@ dependencies = [
 
 [[package]]
 name = "trilith-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -6206,14 +6206,14 @@ dependencies = [
 
 [[package]]
 name = "trilith-icons"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "trilith-runtime"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -6956,7 +6956,7 @@ dependencies = [
 
 [[package]]
 name = "weather"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "trilith",
@@ -6964,7 +6964,7 @@ dependencies = [
 
 [[package]]
 name = "weather-landscape"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "trilith-design",
