@@ -13,7 +13,7 @@ enum Msg {
 }
 
 /// One letter for each pixel.
-const DOG: [&str; 8] = [
+const RUNNING: [&str; 8] = [
     ".............#.#.",
     "#............###.",
     "#...........##.##",
@@ -23,9 +23,82 @@ const DOG: [&str; 8] = [
     "..###########....",
     "..###########....",
 ];
+/// Flying, landing on the front legs, gathering, pushing off with the hind ones.
+const LEGS: [[&str; 3]; 4] = [
+    [
+        ".###......####...",
+        "##...........##..",
+        ".................",
+    ],
+    [
+        "..###......##....",
+        "...##......##....",
+        "...........##....",
+    ],
+    [
+        "...###...###.....",
+        "....##...##......",
+        ".................",
+    ],
+    [
+        "..##......###....",
+        "..##.......##....",
+        "..##.............",
+    ],
+];
+const SITTING: [&str; 11] = [
+    "........#.#......",
+    "........###......",
+    ".......##.##.....",
+    ".......######....",
+    "......#####......",
+    ".....######......",
+    "....#######......",
+    "...########......",
+    "#..########......",
+    "##.#####.##......",
+    ".#######.###.....",
+];
 const PIXEL: f32 = 5.;
-/// Where a leg is, and when in a step it moves.
-const LEGS: [(f32, f32); 4] = [(2., 0.), (4., 0.5), (10., 0.25), (12., 0.75)];
+/// How long the four pictures of a stride take, in seconds.
+const STRIDE: f32 = 0.44;
+
+fn pixels(rows: &[&str], ink: &str) -> Layer {
+    let mut runs = Vec::new();
+    for (row, line) in rows.iter().enumerate() {
+        // One rectangle for pixels in a row, or thin gaps show between them.
+        let mut start = None;
+        for (column, pixel) in line.chars().chain(['.']).enumerate() {
+            match (pixel, start) {
+                ('#', None) => start = Some(column),
+                ('.', Some(from)) => {
+                    runs.push(
+                        rect((column - from) as f32 * PIXEL, PIXEL + 0.5)
+                            .fill(ink)
+                            .at(from as f32 * PIXEL, row as f32 * PIXEL),
+                    );
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+    }
+    group(runs)
+}
+
+/// Shows a picture for a quarter of each stride. A very wide window rushes past
+/// while the picture inside stays where it is.
+fn flash(picture: Layer, index: usize) -> Layer {
+    const WINDOW: f32 = 20000.;
+    let phase = 1. - index as f32 / 4.;
+    let picture = group([picture])
+        .repeat(STRIDE, |to| to.by(4. * WINDOW, 0.))
+        .phase(phase);
+    group([picture])
+        .clip(0., -PIXEL, WINDOW, 5. * PIXEL)
+        .repeat(STRIDE, |to| to.by(-4. * WINDOW, 0.))
+        .phase(phase)
+}
 
 fn draw(track: Option<Track>, place: &Place) -> Scene {
     let (w, h) = (place.width, place.height);
@@ -34,41 +107,20 @@ fn draw(track: Option<Track>, place: &Place) -> Scene {
     let ground = h * 0.56;
     let (left, top) = (w * 0.5 - 8.5 * PIXEL, ground - 11. * PIXEL);
 
-    let coat = DOG.iter().enumerate().flat_map(|(row, line)| {
-        // One rectangle for pixels in a row, or thin gaps show between them.
-        let mut runs = Vec::new();
-        let mut start = None;
-        for (column, pixel) in line.chars().chain(['.']).enumerate() {
-            match (pixel, start) {
-                ('#', None) => start = Some(column),
-                ('.', Some(from)) => {
-                    runs.push((from, column - from));
-                    start = None;
-                }
-                _ => {}
-            }
-        }
-        runs.into_iter().map(move |(from, length)| {
-            rect(length as f32 * PIXEL, PIXEL + 0.5)
-                .fill(ink)
-                .at(from as f32 * PIXEL, row as f32 * PIXEL)
-        })
-    });
-    let legs = LEGS.map(|(column, phase)| {
-        let leg = rect(PIXEL * 1.4, PIXEL * 3.2)
-            .fill(ink)
-            .at(left + column * PIXEL, top + 7.8 * PIXEL);
-        if runs {
-            leg.turn(0.09).sway(0.36, |to| to.turn(-0.09)).phase(phase)
-        } else {
-            leg
-        }
-    });
-    let body = group(coat).at(left, top);
-    let body = if runs {
-        body.sway(0.36, |to| to.by(0., -4.))
+    let dog = if runs {
+        let legs = LEGS.iter().enumerate();
+        let legs = legs.map(|(index, rows)| flash(pixels(rows, ink), index));
+        group([
+            pixels(&RUNNING, ink),
+            group(legs).at(0., RUNNING.len() as f32 * PIXEL),
+        ])
+        .name("running")
+        .at(left, top - 4.)
+        // Twice in a stride no paw is on the ground.
+        .sway(STRIDE / 2., |to| to.by(0., 4.))
+        .phase(0.75)
     } else {
-        body
+        pixels(&SITTING, ink).name("sitting").at(left, top)
     };
 
     // Stones on the way, which come round again after one gap.
@@ -108,8 +160,7 @@ fn draw(track: Option<Track>, place: &Place) -> Scene {
         )
         .add(rect(w, 2.5).fill(ink).at(0., ground))
         .add(group(stones).clip(0., 0., w, h))
-        .extend(legs)
-        .add(body)
+        .add(dog)
         .add(words(title, 400.).at(2., h - 26.))
         .add(words(artist, 400.).opacity(0.75).at(2., h - 4.))
         .add_if(track.is_some(), || {
