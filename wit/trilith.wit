@@ -306,7 +306,8 @@ interface scene {
     outline: option<stroke>,
     /// Only for blocks and pictures.
     shadows: list<shadow>,
-    /// Nothing shows outside of this. Turning doesn't affect it.
+    /// Nothing shows outside of this. Turning doesn't affect it. A group scrolls
+    /// if something to press is below it.
     clip: option<block>,
     pose: pose,
     /// Where it comes from when it first appears.

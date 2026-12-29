@@ -47,6 +47,7 @@ pub struct Stage {
     /// The flag says whether the current scene uses it.
     gradients: HashMap<u64, (Arc<RenderImage>, bool)>,
     fields: HashMap<String, Entity<TextInput>>,
+    scrolled: HashMap<String, f32>,
 }
 
 impl Stage {
@@ -62,6 +63,7 @@ impl Stage {
             images: HashMap::new(),
             gradients: HashMap::new(),
             fields: HashMap::new(),
+            scrolled: HashMap::new(),
         }
     }
 
@@ -160,6 +162,7 @@ impl Stage {
             if let Some(clip) = &layer.clip {
                 let clip = place.bounds(clip);
                 place.clip = Some(place.clip.map_or(clip, |outer| outer.intersect(&clip)));
+                place.y -= self.scrolled.get(key).copied().unwrap_or(0.);
             }
             placed.push(place);
         }
@@ -214,12 +217,20 @@ impl Stage {
         }
         /* Hit areas go on top of all drawing. They keep the order of the
         layers, so the front one gets the click. */
+        for (index, clip, most) in scrolling(scene, &placed, window) {
+            let scrolled = this.read(cx).scrolled.get(&keys[index]).copied();
+            let most = (most + scrolled.unwrap_or(0.)).max(0.);
+            if most > 0. || scrolled.is_some() {
+                tile = tile.child(Self::scroller(this, &keys[index], clip, most, window, cx));
+            }
+        }
         for (index, layer) in scene.layers.iter().enumerate() {
             if let Content::Field(field) = &layer.content {
                 let input = Self::field(this, &keys[index], field, tell, cx);
                 let bounds = placed[index].bounds(&field.block);
                 tile = tile.child(
                     at(div(), bounds)
+                        .occlude()
                         .flex()
                         .items_center()
                         .text_size(px(field.size * placed[index].scale))
@@ -236,6 +247,12 @@ impl Stage {
             let Some(bounds) = reach(scene, &placed, index, window) else {
                 continue;
             };
+            let bounds = placed[index]
+                .clip
+                .map_or(bounds, |clip| bounds.intersect(&clip));
+            if bounds.is_empty() {
+                continue;
+            }
             tile = tile.child(Self::pointer(
                 this,
                 index,
@@ -247,6 +264,37 @@ impl Stage {
         }
         this.update(cx, |stage, cx| stage.clean(&keys, window, cx));
         tile.into_any_element()
+    }
+
+    fn scroller(
+        this: &Entity<Self>,
+        key: &str,
+        clip: Bounds<Pixels>,
+        most: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        this.update(cx, |stage, _| {
+            // There may be less to show than before.
+            if let Some(scrolled) = stage.scrolled.get_mut(key)
+                && *scrolled > most
+            {
+                *scrolled = most;
+                window.request_animation_frame();
+            }
+        });
+        let (this, key) = (this.clone(), key.to_owned());
+        at(div(), clip)
+            .id(SharedString::from(format!("scroll {key}")))
+            .on_scroll(move |event, window, cx| {
+                let by = f32::from(event.delta.pixel_delta(px(48.)).y);
+                this.update(cx, |stage, _| {
+                    let scrolled = stage.scrolled.entry(key.clone()).or_default();
+                    *scrolled = (*scrolled - by).clamp(0., most);
+                });
+                window.refresh();
+            })
+            .into_any_element()
     }
 
     fn pointer(
@@ -403,6 +451,7 @@ impl Stage {
 
     fn clean(&mut self, keys: &[String], window: &mut Window, cx: &mut App) {
         self.fields.retain(|key, _| keys.contains(key));
+        self.scrolled.retain(|key, _| keys.contains(key));
         self.gradients.retain(|_, (image, used)| {
             if !*used {
                 cx.drop_image(image.clone(), Some(window));
@@ -499,7 +548,45 @@ fn reach(
             ])
         }
     }?;
-    Some(place.clip.map_or(bounds, |clip| bounds.intersect(&clip)))
+    Some(bounds)
+}
+
+/// The clipped groups with something to press, and how far that is below them.
+fn scrolling(
+    scene: &Scene,
+    placed: &[Placed],
+    window: &mut Window,
+) -> Vec<(usize, Bounds<Pixels>, f32)> {
+    let mut found: Vec<(usize, Bounds<Pixels>, f32)> = Vec::new();
+    for (index, layer) in scene.layers.iter().enumerate() {
+        if layer.press.is_none() {
+            continue;
+        }
+        let mut above = layer.parent;
+        while let Some(parent) = above {
+            let group = &scene.layers[parent as usize];
+            if group.clip.is_none() {
+                above = group.parent;
+                continue;
+            }
+            let index_of_group = parent as usize;
+            if let (Some(clip), Some(bounds)) = (
+                placed[index_of_group].clip,
+                reach(scene, placed, index, window),
+            ) {
+                let below = f32::from(bounds.bottom() - clip.bottom());
+                match found
+                    .iter_mut()
+                    .find(|(group, ..)| *group == index_of_group)
+                {
+                    Some((.., most)) => *most = most.max(below),
+                    None => found.push((index_of_group, clip, below)),
+                }
+            }
+            break;
+        }
+    }
+    found
 }
 
 #[cfg(test)]

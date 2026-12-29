@@ -508,7 +508,8 @@ impl Layer {
         self
     }
 
-    /// Shows only what is inside this rectangle, which doesn't turn.
+    /// Shows only what is inside this rectangle, which doesn't turn. A group
+    /// scrolls if something to press is below it.
     pub fn clip(mut self, left: f32, top: f32, width: f32, height: f32) -> Self {
         self.wire.clip = Some(wire::Block {
             left,
