@@ -37,7 +37,11 @@ pub(super) fn paint(
     match &layer.content {
         Content::Group | Content::Field(_) => {}
         Content::Block(block) => {
-            let round = block.radius.top_left * 2. >= block.width.max(block.height) - 0.01
+            let half = block.width.max(block.height) / 2. - 0.01;
+            let round = block.radius.top_left >= half
+                && block.radius.top_right >= half
+                && block.radius.bottom_right >= half
+                && block.radius.bottom_left >= half
                 && (block.left + block.width / 2.).abs() < 0.01
                 && (block.top + block.height / 2.).abs() < 0.01;
             if let (Some(image), true) = (image, place.is_straight() || round) {

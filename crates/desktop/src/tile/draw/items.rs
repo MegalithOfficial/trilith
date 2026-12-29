@@ -172,7 +172,8 @@ impl Draw<'_> {
                         div()
                             .flex_none()
                             .when(
-                                matches!(look.level, Gauge::Pixels | Gauge::Cells),
+                                item.level.is_some()
+                                    && matches!(look.level, Gauge::Pixels | Gauge::Cells),
                                 |value| value.w(self.px(72.)).text_right(),
                             )
                             .font_weight(FontWeight::MEDIUM)

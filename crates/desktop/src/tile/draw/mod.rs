@@ -81,6 +81,17 @@ impl Draw<'_> {
         self.style.colors.accent.on(&self.around)
     }
 
+    /// Behind buttons and text fields. Some styles have a solid track, on which
+    /// they couldn't be read.
+    fn well(&self) -> Hsla {
+        let track = self.track();
+        if track.a < 1. {
+            track
+        } else {
+            self.ink().alpha(0.16)
+        }
+    }
+
     fn track(&self) -> Hsla {
         self.style.colors.track.on(&self.around)
     }
@@ -318,7 +329,8 @@ impl Draw<'_> {
                     .flex()
                     .items_center()
                     .rounded(px(self.style.item.radius))
-                    .bg(self.track())
+                    .bg(self.well())
+                    .text_size(px(self.style.text(Role::Body).size))
                     .children(self.field.take())
                     .into_any_element()
             }
@@ -383,7 +395,12 @@ impl Draw<'_> {
     fn image(&self, picture: Option<u64>) -> AnyElement {
         let radius = px((self.style.tile.radius - 8. * self.scale).max(0.));
         let bytes = picture.and_then(self.picture);
-        let frame = div().size_full().min_h_0().rounded(radius).bg(self.track());
+        let frame = div()
+            .relative()
+            .size_full()
+            .min_h_0()
+            .rounded(radius)
+            .bg(self.track());
         let Some(bytes) = bytes else {
             return frame.into_any_element();
         };
@@ -394,7 +411,9 @@ impl Draw<'_> {
         };
         frame
             .child(
+                // Out of the flow, where its own size would stretch the row.
                 img(Arc::new(Image::from_bytes(format, bytes.to_vec())))
+                    .absolute()
                     .size_full()
                     .rounded(radius)
                     .object_fit(gpui::ObjectFit::Cover),
@@ -406,7 +425,7 @@ impl Draw<'_> {
         let (back, color) = if button.active {
             (self.accent(), self.on_accent())
         } else {
-            (self.track(), self.ink())
+            (self.well(), self.ink())
         };
         let mut element = div()
             .min_w(self.px(36.))
