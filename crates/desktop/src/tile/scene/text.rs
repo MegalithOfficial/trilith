@@ -50,6 +50,7 @@ pub(super) fn set(text: &Text, window: &mut Window) -> Set {
         let width = f32::from(shaped.width) + text.tracking * letters;
         Line { shaped, width }
     };
+    let content = Lit::read(&text.content).content;
     let mut size = text.size;
     let mut lines: Vec<Line> = Vec::new();
     let most = text.width.unwrap_or(f32::INFINITY);
@@ -74,7 +75,7 @@ pub(super) fn set(text: &Text, window: &mut Window) -> Set {
     match text.overflow {
         Overflow::Shrink => {
             let widest = |size: f32| {
-                text.content
+                content
                     .lines()
                     .map(|line| shape(line, size).width)
                     .fold(0., f32::max)
@@ -83,9 +84,9 @@ pub(super) fn set(text: &Text, window: &mut Window) -> Set {
             if width > most {
                 size = (size * most / width).max(1.);
             }
-            lines.extend(text.content.lines().map(|line| shape(line, size)));
+            lines.extend(content.lines().map(|line| shape(line, size)));
         }
-        Overflow::Cut => lines.extend(text.content.lines().map(|line| cut(line, size))),
+        Overflow::Cut => lines.extend(content.lines().map(|line| cut(line, size))),
         Overflow::Wrap => {
             let limit = if text.lines == 0 {
                 usize::MAX
@@ -93,7 +94,7 @@ pub(super) fn set(text: &Text, window: &mut Window) -> Set {
                 text.lines as usize
             };
             let mut broken: Vec<String> = Vec::new();
-            for paragraph in text.content.lines() {
+            for paragraph in content.lines() {
                 let mut line = String::new();
                 for word in paragraph.split_whitespace() {
                     let longer = if line.is_empty() {
@@ -172,9 +173,9 @@ pub(super) fn write(
     text: &Text,
     layer: &Layer,
     place: &Placed,
+    lit: &Lit,
     files: &Files,
     window: &mut Window,
-    _cx: &mut App,
 ) {
     let set = set(text, window);
     let black = Paint::Solid(0xff);
@@ -191,9 +192,12 @@ pub(super) fn write(
     let face = if plain { None } else { files.face(text) };
 
     // One path for all letters, so that a gradient runs through the whole text.
-    let mut letters = PathBuilder::default().with_style(PathStyle::Fill(gpui::FillOptions {
-        fill_rule: FillRule::NonZero,
-    }));
+    let filled = || {
+        PathBuilder::default().with_style(PathStyle::Fill(gpui::FillOptions {
+            fill_rule: FillRule::NonZero,
+        }))
+    };
+    let (mut letters, mut faint_letters) = (filled(), filled());
     let mut edges = layer.outline.as_ref().map(|stroke| {
         PathBuilder::default().with_style(PathStyle::Stroke(StrokeOptions {
             line_width: stroke.width * place.scale.abs(),
@@ -201,6 +205,8 @@ pub(super) fn write(
             ..Default::default()
         }))
     });
+    let is_even = lit.is_even();
+    let mut before = 0;
     for (number, line) in set.lines.iter().enumerate() {
         let left = match text.across {
             Across::Start => 0.,
@@ -208,16 +214,27 @@ pub(super) fn write(
             Across::End => -line.width,
         };
         let y = set.first + set.leading * number as f32;
-        let mut count = 0;
+        let mut glyphs = 0;
         for run in &line.shaped.runs {
             for glyph in run.glyphs.iter() {
-                let x = left + f32::from(glyph.position.x) + text.tracking * count as f32;
+                let x = left + f32::from(glyph.position.x) + text.tracking * glyphs as f32;
                 let y = y + f32::from(glyph.position.y);
-                count += 1;
+                glyphs += 1;
+                let light = if is_even {
+                    1.
+                } else {
+                    lit.at(before + count(&line.shaped.text[..glyph.index]))
+                };
                 if let Some(face) = &face {
                     let id = ttf_parser::GlyphId(glyph.id.0 as u16);
                     let scale = set.size / f32::from(face.units_per_em());
-                    for path in std::iter::once(&mut letters).chain(&mut edges) {
+                    for path in std::iter::once(if light < 0.5 {
+                        &mut faint_letters
+                    } else {
+                        &mut letters
+                    })
+                    .chain(&mut edges)
+                    {
                         face.outline_glyph(
                             id,
                             &mut Letter {
@@ -244,16 +261,25 @@ pub(super) fn write(
                             .map_or(gpui::black(), |stop| color(stop.color)),
                         None => gpui::black(),
                     };
+                    let color = color.opacity(light);
                     window.paint_glyph(origin, run.font_id, glyph.id, size, color)
                 };
             }
         }
+        before += count(&line.shaped.text);
     }
     if face.is_none() {
         return;
     }
-    if let (Some(fill), Ok(path)) = (fill, letters.build()) {
-        window.paint_path(path, background(fill, place.turn));
+    if let Some(fill) = fill {
+        for (letters, fill) in [
+            (letters, fill.clone()),
+            (faint_letters, faint(fill, lit.at(usize::MAX))),
+        ] {
+            if let Ok(path) = letters.build() {
+                window.paint_path(path, background(&fill, place.turn));
+            }
+        }
     }
     if let (Some(stroke), Some(Ok(path))) = (&layer.outline, edges.map(PathBuilder::build)) {
         window.paint_path(path, background(&stroke.paint, place.turn));

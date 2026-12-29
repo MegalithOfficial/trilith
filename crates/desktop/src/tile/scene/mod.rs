@@ -5,7 +5,10 @@ mod paint;
 mod path;
 mod text;
 
-use crate::ui::input::TextInput;
+use crate::{
+    tile::glow::{Glow, Lit, count},
+    ui::input::TextInput,
+};
 use gpui::{
     AnyElement, App, Background, Bounds, BoxShadow, Corners, Entity, FillRule, FontFallbacks,
     FontStyle, FontWeight, Hsla, Image as Encoded, ImageFormat, LineCap, LineJoin, PathBuilder,
@@ -195,12 +198,14 @@ impl Stage {
         (placed, wait)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         this: &Entity<Self>,
         scene: &Arc<Scene>,
         scale: f32,
         tell: &Tell,
         picture: &dyn Fn(u64) -> Option<Arc<Vec<u8>>>,
+        glow: &Glow,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
@@ -226,12 +231,16 @@ impl Stage {
                 continue;
             }
             let prepared = this.update(cx, |stage, cx| stage.prepare(layer, picture, window, cx));
+            let lit = match &layer.content {
+                Content::Text(text) => Some(glow.read(&text.content)),
+                _ => None,
+            };
             let (scene, place, files) = (scene.clone(), *place, files.clone());
             tile = tile.child(
                 div().absolute().inset_0().opacity(place.opacity).child(
                     canvas(
                         |_, _, _| (),
-                        move |bounds, (), window, cx| {
+                        move |bounds, (), window, _| {
                             let mut place = place;
                             place.x += f32::from(bounds.origin.x);
                             place.y += f32::from(bounds.origin.y);
@@ -242,7 +251,14 @@ impl Stage {
                                 bounds: Bounds::new(clip.origin + bounds.origin, clip.size),
                             });
                             window.with_content_mask(clip, |window| {
-                                paint(&scene.layers[index], &place, &prepared, &files, window, cx);
+                                paint(
+                                    &scene.layers[index],
+                                    &place,
+                                    &prepared,
+                                    lit.as_ref(),
+                                    &files,
+                                    window,
+                                );
                             });
                         },
                     )

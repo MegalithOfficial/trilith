@@ -1,4 +1,5 @@
 mod draw;
+mod glow;
 pub mod icons;
 pub mod sample;
 pub mod scene;
@@ -13,6 +14,7 @@ use crate::{
     tile::style::{Style, Surroundings},
     ui::input::TextInput,
 };
+use glow::Glow;
 use gpui::{
     AnyElement, Context, Corners, Entity, MouseButton, Task, Window, WindowBackgroundAppearance,
     div, prelude::*, px,
@@ -40,6 +42,7 @@ pub struct Tile {
     speed: f32,
     replays: usize,
     moves: bool,
+    glow: Rc<Glow>,
     _watching: Task<()>,
 }
 
@@ -67,6 +70,7 @@ impl Tile {
             speed: 1.,
             replays: 0,
             moves: false,
+            glow: Rc::default(),
         }
     }
 
@@ -192,7 +196,12 @@ impl Tile {
                 });
                 let runtime = cx.global::<Desk>().runtime.clone();
                 let picture = |id| runtime.pictures().get(id);
-                return Stage::draw(&stage, &scene, self.scale, &tell, &picture, window, cx);
+                let glow = self.glow.clone();
+                let tile = Stage::draw(
+                    &stage, &scene, self.scale, &tell, &picture, &glow, window, cx,
+                );
+                glow.finish(window, cx);
+                return tile;
             }
             State::Stopped(reason) => Arc::new(stopped(reason)),
         };
@@ -222,6 +231,7 @@ impl Tile {
             }),
             picture: &|id| desk.runtime.pictures().get(id),
             icons: &self.icons,
+            glow: &self.glow,
             field: field.map(|field| field.into_any_element()),
             // GPUI restarts an animation when its id changes.
             next: self.replays * 10_000,
@@ -232,6 +242,7 @@ impl Tile {
         };
         let tile = draw.tile(&tree, window);
         self.moves = draw.moves;
+        self.glow.finish(window, cx);
         tile.into_any_element()
     }
 }

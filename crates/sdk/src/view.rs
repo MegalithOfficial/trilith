@@ -289,6 +289,32 @@ impl Text {
         self.0.align = align;
         self
     }
+
+    /// Draws what comes after this many bytes faintly, such as words that
+    /// haven't been sung yet.
+    pub fn faint_from(mut self, at: usize) -> Self {
+        let at = self.0.content.floor_char_boundary(at);
+        self.0.content.insert(at, '\u{1}');
+        self
+    }
+
+    /// Lights up the letters between these two positions one after another in
+    /// this many milliseconds. What comes after them is faint.
+    pub fn light_up(mut self, from: usize, to: usize, milliseconds: u32) -> Self {
+        let (from, to) = (
+            self.0.content.floor_char_boundary(from),
+            self.0.content.floor_char_boundary(to),
+        );
+        if from < to {
+            self.0.content.insert(to, '\u{2}');
+            self.0
+                .content
+                .insert_str(from, &format!("\u{1}{milliseconds}\u{2}"));
+        } else {
+            self.0.content.insert(from, '\u{1}');
+        }
+        self
+    }
 }
 
 pub struct Symbol(wire::Symbol);

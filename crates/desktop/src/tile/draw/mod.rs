@@ -3,12 +3,15 @@ mod items;
 mod shapes;
 mod text;
 
-use crate::tile::style::{Gauge, Style, Surroundings, Type};
+use crate::tile::{
+    glow::{Glow, count},
+    style::{Gauge, Style, Surroundings, Type},
+};
 use crate::{tile::icons::Icons, ui::assets};
 use gpui::{
-    AnimationExt as _, AnyElement, App, Bounds, ElementId, FontWeight, Hsla, Image, ImageFormat,
-    PathBuilder, Pixels, Point, SharedString, SpringAnimation, Svg, TextRun, Window, canvas, div,
-    font, img, point, prelude::*, px, relative, svg,
+    AnimationExt as _, AnyElement, App, Bounds, ElementId, FontWeight, HighlightStyle, Hsla, Image,
+    ImageFormat, PathBuilder, Pixels, Point, SharedString, SpringAnimation, StyledText, Svg,
+    TextRun, Window, canvas, div, font, img, point, prelude::*, px, relative, svg,
 };
 use shapes::*;
 use std::{rc::Rc, sync::Arc};
@@ -30,6 +33,7 @@ pub struct Draw<'a> {
     pub press: Press,
     pub picture: &'a dyn Fn(u64) -> Option<Arc<Vec<u8>>>,
     pub icons: &'a Icons,
+    pub glow: &'a Glow,
     pub field: Option<AnyElement>,
     pub next: usize,
     pub speed: f32,

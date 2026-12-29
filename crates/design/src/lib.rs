@@ -454,6 +454,33 @@ impl Layer {
         self
     }
 
+    /// Draws what comes after this many bytes faintly, such as words that
+    /// haven't been sung yet.
+    pub fn faint_from(self, at: usize) -> Self {
+        self.text(|text| {
+            let at = text.content.floor_char_boundary(at);
+            text.content.insert(at, '\u{1}');
+        })
+    }
+
+    /// Lights up the letters between these two positions one after another in
+    /// this many milliseconds. What comes after them is faint.
+    pub fn light_up(self, from: usize, to: usize, milliseconds: u32) -> Self {
+        self.text(|text| {
+            let (from, to) = (
+                text.content.floor_char_boundary(from),
+                text.content.floor_char_boundary(to),
+            );
+            if from < to {
+                text.content.insert(to, '\u{2}');
+                text.content
+                    .insert_str(from, &format!("\u{1}{milliseconds}\u{2}"));
+            } else {
+                text.content.insert(from, '\u{1}');
+            }
+        })
+    }
+
     fn line(mut self, change: impl FnOnce(&mut wire::Stroke)) -> Self {
         if let Some(stroke) = &mut self.wire.outline {
             change(stroke);

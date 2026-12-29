@@ -260,6 +260,7 @@ pub fn samples(
             press: press.clone(),
             picture: &|_| None,
             icons: &icons,
+            glow: &Default::default(),
             field: None,
             // GPUI restarts an animation when its id changes.
             next: replays * 10_000,

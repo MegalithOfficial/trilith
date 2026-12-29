@@ -8,9 +8,9 @@ pub(super) fn paint(
     layer: &Layer,
     place: &Placed,
     image: &Option<Arc<RenderImage>>,
+    lit: Option<&Lit>,
     files: &Files,
     window: &mut Window,
-    cx: &mut App,
 ) {
     let block = match &layer.content {
         Content::Block(block) => Some(block),
@@ -117,11 +117,15 @@ pub(super) fn paint(
                 );
             }
         }
-        Content::Text(text) => write(text, layer, place, files, window, cx),
+        Content::Text(text) => {
+            if let Some(lit) = lit {
+                write(text, layer, place, lit, files, window);
+            }
+        }
     }
 }
 
-fn faint(paint: &Paint, part: f32) -> Paint {
+pub(super) fn faint(paint: &Paint, part: f32) -> Paint {
     let faint = |color: u32| color & 0xffff_ff00 | ((color & 0xff) as f32 * part).round() as u32;
     match paint {
         Paint::Solid(color) => Paint::Solid(faint(*color)),

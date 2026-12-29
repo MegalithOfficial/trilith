@@ -35,6 +35,9 @@ interface view {
 
   enum sky { clear, partly, cloudy, fog, rain, snow, storm }
 
+  /// What comes after a character U+0001 is drawn faintly, such as words that
+  /// haven't been sung yet. If milliseconds and U+0002 follow it, the text up to
+  /// the next U+0002 lights up letter by letter in that time.
   record text { content: string, role: role, tone: tone, align: align }
 
   record group {
@@ -217,6 +220,7 @@ interface scene {
   }
 
   record text {
+    /// U+0001 and U+0002 make parts of it faint, as in `view.text`.
     content: string,
     /// From the design's `fonts` folder, or installed.
     family: string,

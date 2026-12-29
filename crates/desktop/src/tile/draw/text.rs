@@ -19,9 +19,10 @@ impl Draw<'_> {
             Tone::Plain => self.ink(),
             tone => self.fill(tone).alpha(1.),
         };
+        let lit = self.glow.read(&text.content);
         let mut element = self.typed(div(), kind).text_color(color);
         if kind.fit {
-            let size = self.fit(&text.content, kind, window);
+            let size = self.fit(&lit.content, kind, window);
             element = element.text_size(px(size)).line_height(px(kind.line(size)));
         }
         element = match text.align {
@@ -34,7 +35,28 @@ impl Draw<'_> {
         } else if text.role != Role::Body {
             element = element.truncate();
         }
-        element.child(text.content.clone()).into_any_element()
+        let mut faint: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
+        if !lit.is_even() {
+            for (at, letter) in lit.content.char_indices() {
+                let light = lit.at(count(&lit.content[..at]));
+                if light < 1. && !letter.is_whitespace() {
+                    let style = HighlightStyle {
+                        fade_out: Some(1. - light),
+                        ..Default::default()
+                    };
+                    let range = at..at + letter.len_utf8();
+                    match faint.last_mut() {
+                        Some((last, same)) if last.end == at && *same == style => {
+                            last.end = range.end;
+                        }
+                        _ => faint.push((range, style)),
+                    }
+                }
+            }
+        }
+        element
+            .child(StyledText::new(lit.content).with_highlights(faint))
+            .into_any_element()
     }
 
     pub(super) fn measure(&self, content: &str, kind: &Type, size: f32, window: &Window) -> f32 {
