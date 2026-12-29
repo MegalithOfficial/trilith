@@ -15,10 +15,10 @@ Pick a style, drag them into place, or make your own.
 
 ## Features
 
-- **Ready to use.** A clock, a calendar, a system monitor and disk space, all there on first launch.
+- **Ready to use.** Clock, calendar, weather, music, tasks, a focus timer, GitHub reviews and contributions, system load, disk space and local servers.
 - **Six styles.** Glass, Blocks, Ink, Paper, Terminal and Soft change the look of every widget at once.
 - **Your own style.** Start from any style, change its colors and shapes, and add your own fonts.
-- **Designs for single widgets.** Turn the clock into a station dial, a poster or a landscape where the sun moves with the time.
+- **Designs for single widgets.** Turn the clock into a station dial, your contributions into a garden, or the music player into a dog that runs while a song plays.
 - **Arrange by hand.** Drag widgets into place, resize them, and let guide lines keep them aligned.
 - **Try before you apply.** See every look and size, animations included, before your desktop changes.
 - **More from the community.** Find widgets, designs and styles in **Discover**. You see what a widget can access before you install it.
@@ -43,7 +43,7 @@ You'll need Rust 1.95 or later. Run these commands from the repository root.
 ```sh
 rustup target add wasm32-wasip3
 cargo install --locked --path crates/desktop
-trilith install widgets/* widgets/clock/designs/*
+trilith install widgets/* widgets/*/designs/*
 trilith
 ```
 

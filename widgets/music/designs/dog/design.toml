@@ -1,0 +1,6 @@
+id = "dog"
+for = "music"
+facts = 1
+name = "Dog"
+about = "A dog that runs as long as the music plays."
+sizes = ["4x2"]

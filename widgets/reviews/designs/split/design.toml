@@ -1,0 +1,6 @@
+id = "split"
+for = "reviews"
+facts = 1
+name = "Split"
+about = "How many there are, and which ones."
+sizes = ["8x4"]

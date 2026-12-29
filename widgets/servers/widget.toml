@@ -1,0 +1,17 @@
+id = "servers"
+name = "Local servers"
+about = "See what is running on your ports."
+description = """
+Development servers, databases and whatever else listens on this computer.
+Click one to open it in the browser."""
+version = "0.1"
+author = "Trilith"
+sizes = ["4x2", "4x4"]
+
+[permissions]
+system = ["servers"]
+
+[settings.all]
+label = "Show every port"
+note = "Includes the high ones that apps use to talk to themselves."
+default = false

@@ -1,0 +1,21 @@
+id = "weather"
+name = "Weather"
+about = "See the weather where you are."
+description = """
+The temperature now, for the next hours and for the days ahead. Type a city
+into the widget to choose the place. The forecast is from Open-Meteo."""
+version = "0.1"
+author = "Trilith"
+sizes = ["4x2", "2x2", "4x4"]
+
+[permissions]
+hosts = ["api.open-meteo.com", "geocoding-api.open-meteo.com"]
+
+[settings.place]
+label = "Place"
+note = "Type a city, then pick it in the widget."
+default = ""
+
+[settings.fahrenheit]
+label = "Fahrenheit"
+default = false

@@ -1,0 +1,11 @@
+id = "music"
+name = "Music"
+about = "See and control what is playing."
+description = """
+Works with Spotify, browsers and every other player that Linux knows about."""
+version = "0.1"
+author = "Trilith"
+sizes = ["4x2", "2x2", "4x4"]
+
+[permissions]
+media = true

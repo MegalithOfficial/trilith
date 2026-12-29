@@ -1,0 +1,6 @@
+id = "landscape"
+for = "weather"
+facts = 1
+name = "Landscape"
+about = "The sky over some hills, as it is right now."
+sizes = ["4x4", "4x2", "2x2"]

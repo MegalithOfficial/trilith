@@ -1,0 +1,6 @@
+id = "cover"
+for = "music"
+facts = 1
+name = "Cover"
+about = "The album cover, from edge to edge."
+sizes = ["2x2", "4x4", "4x2"]

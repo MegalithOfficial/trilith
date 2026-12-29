@@ -946,6 +946,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "contributions"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "trilith",
+]
+
+[[package]]
+name = "contributions-garden"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "trilith-design",
+]
+
+[[package]]
 name = "convert_case"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1752,6 +1768,22 @@ name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
+
+[[package]]
+name = "focus"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "trilith",
+]
+
+[[package]]
+name = "focus-pie"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "trilith-design",
+]
 
 [[package]]
 name = "foldhash"
@@ -3659,6 +3691,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
+name = "music"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "trilith",
+]
+
+[[package]]
+name = "music-cover"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "trilith-design",
+]
+
+[[package]]
+name = "music-dog"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "trilith-design",
+]
+
+[[package]]
 name = "naga"
 version = "31.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5018,6 +5074,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "reviews"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "trilith",
+]
+
+[[package]]
+name = "reviews-split"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "trilith-design",
+]
+
+[[package]]
 name = "rgb"
 version = "0.8.53"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5354,6 +5426,14 @@ dependencies = [
  "itoa",
  "ryu",
  "serde",
+]
+
+[[package]]
+name = "servers"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "trilith",
 ]
 
 [[package]]
@@ -5720,6 +5800,14 @@ name = "target-lexicon"
 version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
+
+[[package]]
+name = "tasks"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "trilith",
+]
 
 [[package]]
 name = "tauri-winrt-notification"
@@ -6864,6 +6952,22 @@ dependencies = [
  "log",
  "once_cell",
  "pkg-config",
+]
+
+[[package]]
+name = "weather"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "trilith",
+]
+
+[[package]]
+name = "weather-landscape"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "trilith-design",
 ]
 
 [[package]]

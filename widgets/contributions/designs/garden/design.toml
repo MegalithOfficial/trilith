@@ -1,0 +1,6 @@
+id = "garden"
+for = "contributions"
+facts = 1
+name = "Garden"
+about = "A leaf for every day."
+sizes = ["4x2", "6x2"]

@@ -1,0 +1,20 @@
+id = "focus"
+name = "Focus"
+about = "Work for a while, then take a break."
+description = """
+A timer for working in rounds. Click to start or pause it. When a round is
+over it tells you, and the next click starts your break."""
+version = "0.1"
+author = "Trilith"
+sizes = ["2x2", "4x2"]
+
+[permissions]
+notify = true
+
+[settings.minutes]
+label = "Minutes of work"
+default = 25
+
+[settings.rest]
+label = "Minutes of break"
+default = 5

@@ -1,0 +1,13 @@
+id = "contributions"
+name = "Contributions"
+about = "See your days on GitHub."
+description = """
+Your contribution graph, today's count and how many days you have kept going.
+Sign in once with `gh auth login`."""
+version = "0.1"
+author = "Trilith"
+sizes = ["4x2", "6x2", "2x2"]
+
+[permissions]
+hosts = ["api.github.com"]
+secrets = ["github"]
