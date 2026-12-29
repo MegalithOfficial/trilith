@@ -6249,6 +6249,7 @@ dependencies = [
  "chrono",
  "futures",
  "image",
+ "indexmap",
  "libc",
  "nvml-wrapper",
  "serde",

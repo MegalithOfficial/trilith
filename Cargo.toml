@@ -27,7 +27,7 @@ trilith-runtime = { path = "crates/runtime" }
 anyhow = "1.0.104"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.154"
-toml = "0.9"
+toml = { version = "0.9", features = ["preserve_order"] }
 wit-bindgen = "0.64.1"
 
 [profile.dev.package."*"]

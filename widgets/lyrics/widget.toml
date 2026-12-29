@@ -27,5 +27,9 @@ choices = ["Flowing colors", "Cover", "Plain"]
 
 [settings.earlier]
 label = "Show earlier"
-note = "In seconds. Below zero is later."
+note = "If the words come too late. Below zero is later."
 default = 0
+min = -10
+max = 10
+step = 0.5
+unit = "s"

@@ -1,5 +1,6 @@
 use crate::bindings::Setting;
 use anyhow::{Context, Result, ensure};
+use indexmap::IndexMap;
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::Path};
 use url::Url;
@@ -25,7 +26,7 @@ pub struct Manifest {
     #[serde(default)]
     pub permissions: Permissions,
     #[serde(default)]
-    pub settings: BTreeMap<String, Declared>,
+    pub settings: IndexMap<String, Declared>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -180,6 +181,48 @@ pub struct Declared {
     pub default: Default_,
     #[serde(default)]
     pub choices: Vec<String>,
+    /// These four are for numbers.
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub step: Option<f64>,
+    #[serde(default)]
+    pub unit: String,
+}
+
+impl Declared {
+    /// What somebody chose, or the default if it can't be used.
+    pub fn value(&self, chosen: Option<Setting>) -> Setting {
+        match (chosen, Setting::from(&self.default)) {
+            (Some(Setting::Toggle(on)), Setting::Toggle(_)) => Setting::Toggle(on),
+            (Some(Setting::Number(number)), Setting::Number(_)) if number.is_finite() => {
+                Setting::Number(self.fit(number))
+            }
+            (Some(Setting::Text(text)), Setting::Text(_))
+                if self.choices.is_empty() || self.choices.contains(&text) =>
+            {
+                Setting::Text(text)
+            }
+            (_, default) => default,
+        }
+    }
+
+    pub fn fit(&self, number: f64) -> f64 {
+        let least = self.min.map_or(number, |min| number.max(min));
+        self.max.map_or(least, |max| least.min(max))
+    }
+
+    fn check(&self) -> Result<()> {
+        ensure!(
+            self.step.is_none_or(|step| step > 0.),
+            "its step has to be above 0"
+        );
+        let (min, max) = (
+            self.min.unwrap_or(f64::NEG_INFINITY),
+            self.max.unwrap_or(f64::INFINITY),
+        );
+        ensure!(min <= max, "its min is above its max");
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -214,24 +257,20 @@ impl Manifest {
             !manifest.sizes.is_empty(),
             "a widget needs at least one size"
         );
+        for (name, declared) in &manifest.settings {
+            declared
+                .check()
+                .with_context(|| format!("in the setting {name}"))?;
+        }
         Ok(manifest)
     }
 
-    /// The defaults, with what the user chose on top. Values of the wrong type
+    /// The defaults, with what the user chose on top. Values that don't fit
     /// and settings the manifest doesn't declare are left out.
     pub fn settings(&self, chosen: &BTreeMap<String, Setting>) -> Vec<(String, Setting)> {
         self.settings
             .iter()
-            .map(|(name, declared)| {
-                let default = Setting::from(&declared.default);
-                let value = chosen
-                    .get(name)
-                    .filter(|value| {
-                        std::mem::discriminant(*value) == std::mem::discriminant(&default)
-                    })
-                    .cloned();
-                (name.clone(), value.unwrap_or(default))
-            })
+            .map(|(name, declared)| (name.clone(), declared.value(chosen.get(name).cloned())))
             .collect()
     }
 }

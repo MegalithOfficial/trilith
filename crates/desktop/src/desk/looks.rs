@@ -78,10 +78,8 @@ pub fn preview(slot: &Slot, how: Preview, cx: &mut App) -> Result<Entity<Tile>> 
 }
 
 pub fn setting(widget: &Manifest, slot: &Slot, name: &str) -> Option<Setting> {
-    let default = Setting::from(&widget.settings.get(name)?.default);
-    let chosen = slot.settings.get(name).map(Setting::from);
-    let same = |value: &Setting| std::mem::discriminant(value) == std::mem::discriminant(&default);
-    Some(chosen.filter(same).unwrap_or(default))
+    let declared = widget.settings.get(name)?;
+    Some(declared.value(slot.settings.get(name).map(Setting::from)))
 }
 
 pub fn typed(now: &Setting, text: String) -> Option<Value> {

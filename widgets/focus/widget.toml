@@ -12,9 +12,16 @@ sizes = ["2x2", "4x2"]
 notify = true
 
 [settings.minutes]
-label = "Minutes of work"
+label = "Work"
 default = 25
+min = 1
+max = 180
+step = 5
+unit = "min"
 
 [settings.rest]
-label = "Minutes of break"
+label = "Break"
 default = 5
+min = 1
+max = 60
+unit = "min"
