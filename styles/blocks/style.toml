@@ -29,7 +29,7 @@ quiet = { size = 15, line = 20, weight = 500 }
 [item]
 height = 32
 radius = 16
-gap = 6
+gap = 5
 level = "column"        # lines with a level become columns, side by side
 
 [motion]

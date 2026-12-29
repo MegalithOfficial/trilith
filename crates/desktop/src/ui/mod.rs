@@ -1,9 +1,10 @@
 pub mod assets;
+pub mod drag;
 pub mod input;
 
 use gpui::{
-    Animation, AnimationExt, Hsla, SharedString, Svg, Window, WindowAppearance, div,
-    ease_out_quint, prelude::*, px, rgb, rgba, svg,
+    Animation, AnimationExt, Div, FontWeight, Hsla, SharedString, Stateful, Svg, Window,
+    WindowAppearance, div, ease_out_quint, prelude::*, px, rgb, rgba, svg,
 };
 use std::time::Duration;
 use trilith_icons::Weight;
@@ -69,6 +70,27 @@ pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
         .size(px(size))
         .flex_none()
         .text_color(color)
+}
+
+pub fn button(
+    id: &'static str,
+    text: impl Into<SharedString>,
+    back: Hsla,
+    ink: Hsla,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(34.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .px(px(14.))
+        .rounded(px(9.))
+        .bg(back)
+        .text_color(ink)
+        .font_weight(FontWeight::MEDIUM)
+        .hover(|style| style.opacity(0.85))
+        .child(text.into())
 }
 
 pub fn switch(name: &str, on: bool, slides: bool, colors: Colors) -> impl IntoElement + use<> {

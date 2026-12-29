@@ -19,16 +19,8 @@ impl Files {
         let mut faces = Vec::new();
         for bytes in &fonts {
             let face = ttf_parser::Face::parse(bytes, 0)?;
-            let family = |id| {
-                let mut names = face.names().into_iter();
-                names
-                    .find(|name| name.name_id == id && name.is_unicode())?
-                    .to_string()
-            };
             faces.push(Face {
-                family: family(ttf_parser::name_id::TYPOGRAPHIC_FAMILY)
-                    .or_else(|| family(ttf_parser::name_id::FAMILY))
-                    .unwrap_or_default(),
+                family: crate::tile::style::family(bytes).unwrap_or_default(),
                 weight: f32::from(face.weight().to_number()),
                 italic: face.is_italic(),
                 bytes: bytes.to_vec(),

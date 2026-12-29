@@ -559,6 +559,22 @@ pub fn reload(kind: Kind, id: &str, widget: Option<&str>, cx: &mut App) {
     }
 }
 
+/// Shows a style that is being edited on the widgets that use it.
+pub fn restyle(id: &str, style: &Style, cx: &mut App) {
+    let desk = cx.global::<Desk>();
+    let slots = desk.config.widgets.iter().filter(|slot| {
+        slot.design.is_none() && slot.style.as_ref().unwrap_or(&desk.config.style) == id
+    });
+    let open = slots.filter_map(|slot| desk.open.get(&slot.instance));
+    let tiles: Vec<_> = open.map(|open| open.tile.clone()).collect();
+    for tile in tiles {
+        tile.update(cx, |tile, cx| {
+            tile.style = style.clone();
+            cx.notify();
+        });
+    }
+}
+
 fn again(index: usize, slot: &Slot, cx: &mut App) {
     if let Some(open) = cx.global_mut::<Desk>().open.remove(&slot.instance) {
         close(open.window, cx);

@@ -1,6 +1,7 @@
 mod details;
 mod develop;
 mod discover;
+mod editor;
 mod frame;
 mod icons;
 mod list;
@@ -24,6 +25,7 @@ use anyhow::Context as _;
 use develop::Develop;
 pub use develop::{BENCH, answer_bench};
 use discover::Discover;
+use editor::Editor;
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, RenderImage, ScrollHandle,
     SharedString, Subscription, Task, TitlebarOptions, Window, WindowBackgroundAppearance,
@@ -61,6 +63,7 @@ pub struct Shell {
     tab: Tab,
     discover: Discover,
     develop: Develop,
+    editor: Option<Entity<Editor>>,
     icons: Option<Icons>,
     draft: Option<Slot>,
     base: Option<Slot>,
@@ -101,7 +104,7 @@ pub fn open(instance: Option<&str>, cx: &mut App) {
         }),
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(1180.), px(780.)),
+            size(px(1320.), px(840.)),
             cx,
         ))),
         window_min_size: Some(size(px(860.), px(600.))),
@@ -207,6 +210,7 @@ impl Shell {
             tab: Tab::Installed,
             discover: Discover::default(),
             develop: Develop::default(),
+            editor: None,
             icons: None,
             draft: None,
             base: None,
@@ -515,6 +519,15 @@ impl Shell {
         if !self.focus.is_focused(window) {
             return;
         }
+        if key.modifiers.control && key.key == "z" && self.tab == Tab::Develop {
+            if let Some(editor) = &self.editor {
+                editor.update(cx, |editor, cx| match key.modifiers.shift {
+                    true => editor.redo(cx),
+                    false => editor.undo(cx),
+                });
+            }
+            return;
+        }
         let step = match key.key.as_str() {
             "down" => 1,
             "up" => -1,
@@ -573,7 +586,10 @@ impl Render for Shell {
                     self.icons = Some(icons);
                     gallery
                 }
-                None => self.workbench(colors, cx),
+                None => match &self.editor {
+                    Some(editor) => editor.clone().into_any_element(),
+                    None => self.workbench(colors, cx),
+                },
             }),
         };
         if self.tab == Tab::Installed && self.previews.end(cx) {

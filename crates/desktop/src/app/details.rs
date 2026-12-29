@@ -171,6 +171,7 @@ impl Shell {
                 .into_any_element();
         };
         let stage = self.stage(&slot, &manifest, &looks, window, cx);
+        let worn = slot.style.clone();
         let content = div()
             .px(px(28.))
             .py(px(22.))
@@ -200,6 +201,14 @@ impl Shell {
                             .map(|text| div().mt(px(10.)).max_w(px(620.)).child(text)),
                     )
                     .child(self.looks(&slot, &manifest, &looks, colors, cx))
+                    .child(
+                        div().mt(px(12.)).flex().child(
+                            self.button("make", "Make your own style", colors.hover, colors.ink)
+                                .on_click(cx.listener(move |shell, _, _, cx| {
+                                    shell.new_style(worn.clone(), cx);
+                                })),
+                        ),
+                    )
                     .child(self.settings(&slot, &manifest, colors, cx)),
             )
             .child(

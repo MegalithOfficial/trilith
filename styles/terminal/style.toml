@@ -1,0 +1,37 @@
+name = "Terminal"
+font = "Trilith JetBrains Mono"
+icons = "bold"
+
+[colors]
+ink = "#d8dee6"
+quiet = "#8492a1"
+accent = "#7ee787"
+warning = "#ffa657"
+fill = "#7ee787"
+track = "#ffffff1f"
+
+[tile]
+back = "#0d1117f0"
+border = "#ffffff2e"
+radius = 0
+padding = 14
+gap = 10
+tight = 2
+gauge = "cells"         # a row of blocks that light up
+
+[text]
+hero  = { size = 60, line = 1.05, weight = 700, fit = true }
+title = { size = 18, line = 26, weight = 700 }
+body  = { size = 13, line = 20, weight = 400 }
+label = { size = 13, line = 20, weight = 700 }
+quiet = { size = 12, line = 18, weight = 400 }
+
+[item]
+height = 28
+radius = 0
+gap = 0
+level = "cells"
+
+[motion]
+stiffness = 900
+damping = 60

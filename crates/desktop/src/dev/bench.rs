@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) const STYLES: [&str; 3] = ["glass", "blocks", "ink"];
+pub(super) const STYLES: [&str; 6] = ["glass", "blocks", "ink", "paper", "terminal", "soft"];
 
 pub(super) enum Status {
     Building,

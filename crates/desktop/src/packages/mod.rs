@@ -1,5 +1,6 @@
 pub mod build;
 pub mod bundle;
+pub mod create;
 pub mod install;
 pub mod publish;
 pub mod store;
@@ -85,6 +86,17 @@ pub fn styles() -> Vec<Entry> {
             None => styles.push(style),
         }
     }
+    styles
+}
+
+/// The styles the user made. Changes to downloaded ones would be lost with
+/// their next version.
+pub fn own_styles() -> Vec<Entry> {
+    let mut styles = styles();
+    styles.retain(|style| {
+        let place = bundle::place(Kind::Style, &style.id, None);
+        place.exists() && bundle::origin(&place).is_none_or(|origin| origin.repository.is_empty())
+    });
     styles
 }
 

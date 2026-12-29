@@ -16,7 +16,8 @@ Pick a style, drag them into place, or make your own.
 ## Features
 
 - **Ready to use.** A clock, a calendar, a system monitor and disk space, all there on first launch.
-- **Three styles.** Glass, Blocks and Ink change the look of every widget at once. Colors follow your wallpaper.
+- **Six styles.** Glass, Blocks, Ink, Paper, Terminal and Soft change the look of every widget at once.
+- **Your own style.** Start from any style, change its colors and shapes, and add your own fonts.
 - **Designs for single widgets.** Turn the clock into a station dial, a poster or a landscape where the sun moves with the time.
 - **Arrange by hand.** Drag widgets into place, resize them, and let guide lines keep them aligned.
 - **Try before you apply.** See every look and size, animations included, before your desktop changes.
@@ -57,7 +58,8 @@ and [`trilith-icons`](crates/icons), use the MIT License or Apache License 2.0, 
 you prefer. Your widgets can have any license.
 
 [Phosphor](crates/icons/assets/LICENSE) and [Octicons](crates/icons/assets/LICENSE-octicons)
-use the MIT License. IBM Plex Sans, Bricolage Grotesque and Arimo use the SIL Open Font License.
+use the MIT License. IBM Plex Sans, Bricolage Grotesque, Arimo,
+Newsreader, JetBrains Mono and Nunito use the SIL Open Font License.
 
 The recordings show [Mountain](https://invent.kde.org/plasma/plasma-workspace-wallpapers/-/tree/master/Mountain)
 by Andy Betts and are under the same license, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).

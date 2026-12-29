@@ -1,5 +1,6 @@
 mod draw;
 pub mod icons;
+pub mod sample;
 pub mod scene;
 pub mod style;
 

@@ -4,8 +4,9 @@ impl Draw<'_> {
     pub(super) fn bar(&mut self, level: f32, fill: Hsla) -> AnyElement {
         let inner = div().h_full().rounded_full().bg(fill);
         let track = self.track();
+        let line = self.style.tile.gauge == Gauge::Line;
         div()
-            .h(self.px(8.))
+            .h(self.px(if line { 2. } else { 8. }))
             .w_full()
             .flex_none()
             .rounded_full()
@@ -31,6 +32,20 @@ impl Draw<'_> {
                 let part = (lit - index as f32).clamp(0., 1.);
                 let height = 4. + (part * 4.).round() * 4.;
                 div().w(px(10. * scale)).h(px(height * scale)).bg(ink)
+            }))
+        })
+    }
+
+    pub(super) fn cells(&mut self, level: f32, width: f32, fill: Hsla) -> AnyElement {
+        let track = self.track();
+        let count = ((width / self.scale + 3.) / 11.).floor().max(1.) as usize;
+        let row = div().flex().flex_none().gap(self.px(3.)).h(self.px(12.));
+        let cell = self.px(8.);
+        self.animate(level, row, move |row, level| {
+            let lit = (level * count as f32).round() as usize;
+            row.children((0..count).map(|index| {
+                let color = if index < lit { fill } else { track };
+                div().w(cell).h_full().bg(color)
             }))
         })
     }

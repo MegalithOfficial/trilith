@@ -6,6 +6,7 @@ use serde::Deserialize;
 use std::{
     borrow::Cow,
     collections::HashSet,
+    ffi::OsString,
     hash::{DefaultHasher, Hash, Hasher},
     path::Path,
     sync::Mutex,
@@ -13,36 +14,70 @@ use std::{
 use trilith_icons::Weight;
 use trilith_runtime::view::Role;
 
+type FontFiles = Vec<(OsString, Vec<u8>)>;
+
 struct BuiltIn {
     id: &'static str,
     text: &'static str,
-    fonts: &'static [&'static [u8]],
+    license: (&'static str, &'static [u8]),
+    fonts: &'static [(&'static str, &'static [u8])],
+}
+
+macro_rules! font {
+    ($id:literal, $file:literal) => {
+        (
+            $file,
+            include_bytes!(concat!("../../../../styles/", $id, "/fonts/", $file)),
+        )
+    };
 }
 
 macro_rules! built_in {
-    ($id:literal, $($font:literal),*) => {
+    ($id:literal, $license:literal, $($font:literal),*) => {
         BuiltIn {
             id: $id,
             text: include_str!(concat!("../../../../styles/", $id, "/style.toml")),
-            fonts: &[$(include_bytes!(concat!("../../../../styles/", $id, "/fonts/", $font))),*],
+            license: font!($id, $license),
+            fonts: &[$(font!($id, $font)),*],
         }
     };
 }
 
-const BUILT_IN: [BuiltIn; 3] = [
+const BUILT_IN: [BuiltIn; 6] = [
     built_in!(
         "glass",
+        "OFL-IBMPlex.txt",
         "IBMPlexSans-Regular.ttf",
         "IBMPlexSans-Medium.ttf",
         "IBMPlexSans-SemiBold.ttf"
     ),
     built_in!(
         "blocks",
+        "OFL-Bricolage.txt",
         "Bricolage-Medium.ttf",
         "Bricolage-SemiBold.ttf",
         "Bricolage-Display.ttf"
     ),
-    built_in!("ink", "Arimo-Regular.ttf"),
+    built_in!("ink", "OFL-Arimo.txt", "Arimo-Regular.ttf"),
+    built_in!(
+        "paper",
+        "OFL-Newsreader.txt",
+        "Newsreader-Regular.ttf",
+        "Newsreader-SemiBold.ttf",
+        "Newsreader-Display.ttf"
+    ),
+    built_in!(
+        "terminal",
+        "OFL-JetBrainsMono.txt",
+        "JetBrainsMono-Regular.ttf",
+        "JetBrainsMono-Bold.ttf"
+    ),
+    built_in!(
+        "soft",
+        "OFL-Nunito.txt",
+        "Nunito-Bold.ttf",
+        "Nunito-Black.ttf"
+    ),
 ];
 
 #[derive(Clone, Debug, Deserialize)]
@@ -77,6 +112,8 @@ pub enum Gauge {
     Pie,
     Column,
     Pixels,
+    Line,
+    Cells,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -207,6 +244,41 @@ pub fn built_in() -> impl Iterator<Item = (&'static str, String)> {
     })
 }
 
+pub fn is_built_in(id: &str) -> bool {
+    BUILT_IN.iter().any(|style| style.id == id)
+}
+
+/// The `style.toml` of a built-in style and its fonts with their license.
+pub fn built_in_files(id: &str) -> Option<(String, FontFiles)> {
+    let style = BUILT_IN.iter().find(|style| style.id == id)?;
+    let files = style.fonts.iter().chain([&style.license]);
+    let files = files.map(|(name, bytes)| (name.into(), bytes.to_vec()));
+    Some((style.text.into(), files.collect()))
+}
+
+/// Everything in the `fonts` folder, licenses included.
+pub fn font_files(folder: &Path) -> Result<FontFiles> {
+    let entries = std::fs::read_dir(folder.join("fonts"))
+        .into_iter()
+        .flatten();
+    let files = entries.flatten().filter(|entry| entry.path().is_file());
+    files
+        .map(|entry| Ok((entry.file_name(), std::fs::read(entry.path())?)))
+        .collect()
+}
+
+/// The name to use a font by.
+pub fn family(font: &[u8]) -> Option<String> {
+    use ttf_parser::name_id::{FAMILY, TYPOGRAPHIC_FAMILY};
+    let face = ttf_parser::Face::parse(font, 0).ok()?;
+    [TYPOGRAPHIC_FAMILY, FAMILY].into_iter().find_map(|id| {
+        let mut names = face.names().into_iter();
+        names
+            .find(|name| name.name_id == id && name.is_unicode())?
+            .to_string()
+    })
+}
+
 pub fn name(folder: &Path) -> Option<String> {
     let text = std::fs::read_to_string(folder.join("style.toml")).ok()?;
     name_in(&text).ok()
@@ -230,7 +302,7 @@ impl Style {
         let fonts = style
             .fonts
             .iter()
-            .map(|font| Cow::Borrowed(*font))
+            .map(|(_, font)| Cow::Borrowed(*font))
             .collect();
         Self::parse(style.text, fonts, cx).with_context(|| format!("in the style {id}"))
     }
@@ -350,7 +422,7 @@ pub fn fonts(folder: &Path) -> Result<Vec<Cow<'static, [u8]>>> {
         .collect()
 }
 
-fn is_font(path: &Path) -> bool {
+pub fn is_font(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| ["ttf", "otf", "ttc"].contains(&extension.to_lowercase().as_str()))
@@ -385,7 +457,10 @@ mod tests {
 
     #[test]
     fn built_in_styles_parse() {
-        for BuiltIn { id, text, fonts } in BUILT_IN {
+        for BuiltIn {
+            id, text, fonts, ..
+        } in BUILT_IN
+        {
             assert!(!fonts.is_empty());
             toml::from_str::<Style>(text).unwrap_or_else(|error| panic!("{id}: {error}"));
         }

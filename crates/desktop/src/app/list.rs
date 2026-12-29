@@ -40,13 +40,14 @@ impl Shell {
         let inside = match self.tab {
             Tab::Installed => false,
             Tab::Discover => self.discover.is_open(),
-            Tab::Develop => self.icons.is_some() || self.develop.is_open(),
+            Tab::Develop => self.icons.is_some() || self.editor.is_some() || self.develop.is_open(),
         };
         let back = inside.then(|| {
             self.button("back", "Back", colors.hover, colors.ink)
                 .on_click(cx.listener(|shell, _, _, cx| {
                     match shell.tab {
                         Tab::Develop if shell.icons.is_some() => shell.icons = None,
+                        Tab::Develop if shell.editor.is_some() => shell.close_editor(cx),
                         Tab::Develop => shell.develop.close(),
                         _ => {
                             shell.leave_listing();
@@ -146,19 +147,7 @@ impl Shell {
         back: gpui::Hsla,
         ink: gpui::Hsla,
     ) -> gpui::Stateful<gpui::Div> {
-        div()
-            .id(id)
-            .h(px(34.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .px(px(14.))
-            .rounded(px(9.))
-            .bg(back)
-            .text_color(ink)
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .hover(|style| style.opacity(0.85))
-            .child(text.into())
+        ui::button(id, text, back, ink)
     }
 
     pub(super) fn list(

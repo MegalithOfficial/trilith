@@ -83,7 +83,12 @@ impl Draw<'_> {
             kind.line(kind.size)
         };
         let width = self.width - look.padding * 2. - self.beside;
-        let gauge = if look.gauge == Gauge::Pixels { 20. } else { 8. } * self.scale + look.gap;
+        let gauge = match look.gauge {
+            Gauge::Pixels => 20.,
+            Gauge::Cells => 12.,
+            _ => 8.,
+        } * self.scale
+            + look.gap;
         let height = self.height
             - look.padding * 2.
             - line(Role::Label)

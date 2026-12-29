@@ -1,0 +1,36 @@
+name = "Soft"
+font = "Trilith Nunito"
+icons = "duotone"
+
+[colors]
+ink = "#4b3654"
+quiet = "#4b3654b8"
+accent = "#f27fa5"
+warning = "#ffb27d"
+fill = "#ffc4d8"
+track = "#4b365414"
+
+[tile]
+back = "#fff0f3"
+radius = 36
+padding = 18
+gap = 10
+tight = 0
+gauge = "fill"
+
+[text]
+hero  = { size = 72, line = 1.0, weight = 900, fit = true }
+title = { size = 23, line = 29, weight = 900 }
+body  = { size = 15, line = 21, weight = 700 }
+label = { size = 16, line = 22, weight = 900 }
+quiet = { size = 14, line = 19, weight = 700 }
+
+[item]
+height = 31
+radius = 18
+gap = 4
+level = "fill"
+
+[motion]
+stiffness = 240
+damping = 15            # bouncy

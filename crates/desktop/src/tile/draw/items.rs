@@ -93,20 +93,31 @@ impl Draw<'_> {
         if boxed {
             line = line.bg(self.track());
         }
+        if look.level == Gauge::Line {
+            line = line.border_b_1().border_color(self.track());
+        }
         if item.dim {
             line = line.opacity(0.66);
         }
-        let mut pixels = None;
+        let mut gauge = None;
         match item.level {
             Some(level) if look.level == Gauge::Pixels => {
-                pixels = Some(self.pixels(level, 140. * self.scale))
+                gauge = Some(self.pixels(level, 140. * self.scale))
+            }
+            Some(level) if look.level == Gauge::Cells => {
+                let fill = self.fill(item.tone);
+                gauge = Some(self.cells(level, 140. * self.scale, fill));
             }
             Some(level) => {
+                let ruled = look.level == Gauge::Line;
                 let fill = div()
                     .absolute()
                     .left_0()
-                    .top_0()
                     .bottom_0()
+                    .map(|fill| match ruled {
+                        true => fill.h(self.px(2.)),
+                        false => fill.top_0(),
+                    })
                     .rounded(px(look.radius))
                     .bg(self.fill(item.tone));
                 line = line.child(self.animate(level, fill, |fill, level| fill.w(relative(level))));
@@ -150,7 +161,7 @@ impl Draw<'_> {
                 .when(boxed, |line| line.px(self.px(12.)))
                 .children(mark)
                 .child(div().flex_1().min_w_0().truncate().child(item.text.clone()))
-                .children(pixels)
+                .children(gauge)
                 .children(
                     facts
                         .iter()
@@ -160,9 +171,10 @@ impl Draw<'_> {
                     line.child(
                         div()
                             .flex_none()
-                            .when(look.level == Gauge::Pixels, |value| {
-                                value.w(self.px(72.)).text_right()
-                            })
+                            .when(
+                                matches!(look.level, Gauge::Pixels | Gauge::Cells),
+                                |value| value.w(self.px(72.)).text_right(),
+                            )
                             .font_weight(FontWeight::MEDIUM)
                             .child(item.value.clone()),
                     )

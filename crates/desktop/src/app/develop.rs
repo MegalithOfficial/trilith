@@ -2,9 +2,10 @@ use super::{
     details::{corners, panel},
     *,
 };
+use crate::packages::Entry;
 use crate::{
     dev::{Bench, Project},
-    packages::{install, publish, store},
+    packages::{self, create, install, publish, store},
     tile::style,
 };
 use gpui::{AnyElement, FontWeight, PathPromptOptions};
@@ -76,6 +77,8 @@ pub(super) struct Develop {
     open: Option<(Folder, Entity<Bench>)>,
     work: Option<Work>,
     problem: Option<SharedString>,
+    styles: Vec<Entry>,
+    deleting: Option<String>,
 }
 
 fn recent() -> PathBuf {
@@ -93,6 +96,8 @@ impl Develop {
     }
 
     pub fn look_again(&mut self) {
+        self.styles = packages::own_styles();
+        self.deleting = None;
         self.recent = std::fs::read_to_string(recent())
             .unwrap_or_default()
             .lines()
@@ -123,6 +128,116 @@ pub fn answer_bench(instance: &str, event: Event, cx: &mut App) {
 }
 
 impl Shell {
+    /// Starts with `from`, or else with the style of the desktop.
+    pub(super) fn new_style(&mut self, from: Option<String>, cx: &mut Context<Self>) {
+        let from = from.unwrap_or_else(|| cx.global::<Desk>().config.style.clone());
+        self.tab = Tab::Develop;
+        self.close_editor(cx);
+        match create::style(&crate::config::data().join("styles"), &from) {
+            Ok(id) => self.edit_style(&id, cx),
+            Err(error) => {
+                self.develop.problem = Some(format!("The style wasn't created: {error:#}").into());
+            }
+        }
+        cx.notify();
+    }
+
+    fn edit_style(&mut self, id: &str, cx: &mut Context<Self>) {
+        let picture = self.picture.clone();
+        match Editor::open(id, picture, cx) {
+            Ok(editor) => self.editor = Some(editor),
+            Err(error) => {
+                self.develop.problem = Some(format!("It can't be opened: {error:#}").into());
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn close_editor(&mut self, cx: &mut Context<Self>) {
+        if let Some(editor) = self.editor.take() {
+            editor.update(cx, |editor, cx| editor.save(cx));
+            self.previews = Previews::default();
+            self.reload(cx);
+        }
+        self.develop.close();
+    }
+
+    fn delete_style(&mut self, id: &str, cx: &mut Context<Self>) {
+        if cx.global::<Desk>().arranging.is_some() {
+            return;
+        }
+        if let Err(error) = packages::remove(Kind::Style, id, None) {
+            self.develop.problem = Some(format!("It couldn't be deleted: {error:#}").into());
+            return cx.notify();
+        }
+        desk::edit(cx, |config| {
+            if config.style == id {
+                config.style = "glass".into();
+            }
+            for slot in &mut config.widgets {
+                slot.style.take_if(|style| style == id);
+            }
+        });
+        self.develop.look_again();
+        self.reload(cx);
+    }
+
+    fn styles(&self, colors: Colors, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let line = |style: &Entry| {
+            let (id, gone) = (style.id.clone(), style.id.clone());
+            let sure = self.develop.deleting.as_ref() == Some(&style.id);
+            div()
+                .id(SharedString::from(format!("style {id}")))
+                .h(px(44.))
+                .flex()
+                .items_center()
+                .gap(px(14.))
+                .px(px(14.))
+                .rounded(px(12.))
+                .hover(|style| style.bg(colors.hover))
+                .on_click(cx.listener(move |shell, _, _, cx| shell.edit_style(&id, cx)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(style.name.clone()),
+                )
+                .child(
+                    div()
+                        .id("delete")
+                        .px(px(10.))
+                        .py(px(4.))
+                        .rounded(px(8.))
+                        .text_color(if sure { colors.danger } else { colors.quiet })
+                        .hover(|style| style.bg(colors.border))
+                        .on_click(cx.listener(move |shell, _, _, cx| {
+                            cx.stop_propagation();
+                            if sure {
+                                shell.delete_style(&gone, cx);
+                            } else {
+                                shell.develop.deleting = Some(gone.clone());
+                            }
+                            cx.notify();
+                        }))
+                        .child(if sure { "Delete for good" } else { "Delete" }),
+                )
+        };
+        let lines: Vec<_> = self.develop.styles.iter().map(line).collect();
+        (!lines.is_empty()).then(|| {
+            div()
+                .mt(px(28.))
+                .child(
+                    div()
+                        .mb(px(4.))
+                        .text_color(colors.quiet)
+                        .child("Your styles"),
+                )
+                .child(div().mx(px(-14.)).children(lines))
+        })
+    }
+
     fn choose_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -395,8 +510,8 @@ impl Shell {
                             .child("Make your own"),
                     )
                     .child(div().mt(px(8.)).text_color(colors.quiet).child(
-                        "Open the folder of a widget, design or style. You see it in every size, \
-                         and it is built again whenever you save a file.",
+                        "Make a style with your own colors, fonts and shapes. If you write code, \
+                         open the folder of a widget or design to see it while you work on it.",
                     ))
                     .child(
                         div()
@@ -404,7 +519,13 @@ impl Shell {
                             .flex()
                             .gap(px(8.))
                             .child(
-                                self.button("open", "Open folder", colors.accent, colors.on_accent)
+                                self.button("new", "New style", colors.accent, colors.on_accent)
+                                    .on_click(cx.listener(|shell, _, _, cx| {
+                                        shell.new_style(None, cx);
+                                    })),
+                            )
+                            .child(
+                                self.button("open", "Open folder", colors.hover, colors.ink)
                                     .on_click(cx.listener(|shell, _, window, cx| {
                                         shell.choose_project(window, cx);
                                     })),
@@ -419,6 +540,7 @@ impl Shell {
                     .children(
                         problem.map(|text| div().mt(px(14.)).text_color(colors.danger).child(text)),
                     )
+                    .children(self.styles(colors, cx))
                     .child(
                         div()
                             .mt(px(28.))

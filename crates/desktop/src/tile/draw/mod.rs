@@ -186,7 +186,11 @@ impl Draw<'_> {
                         below = Some(self.bar(level, fill));
                     }
                 }
+                Gauge::Line => below = Some(self.bar(level, fill)),
                 Gauge::Pixels => below = Some(self.pixels(level, self.width - look.padding * 2.)),
+                Gauge::Cells => {
+                    below = Some(self.cells(level, self.width - look.padding * 2., fill));
+                }
             }
         }
         let content = self.node(&tree.root, window);
@@ -320,13 +324,11 @@ impl Draw<'_> {
             }
             Part::Level(amount) => {
                 let fill = self.fill(amount.tone);
-                let level = if self.style.item.level == Gauge::Pixels {
-                    self.pixels(
-                        amount.value,
-                        (self.width - self.style.tile.padding * 2.).min(276. * self.scale),
-                    )
-                } else {
-                    self.bar(amount.value, fill)
+                let width = (self.width - self.style.tile.padding * 2.).min(276. * self.scale);
+                let level = match self.style.item.level {
+                    Gauge::Pixels => self.pixels(amount.value, width),
+                    Gauge::Cells => self.cells(amount.value, width, fill),
+                    _ => self.bar(amount.value, fill),
                 };
                 self.captioned(level, amount)
             }
