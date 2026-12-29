@@ -145,7 +145,7 @@ impl Shell {
 
     pub(super) fn button(
         &self,
-        id: &'static str,
+        id: impl Into<gpui::ElementId>,
         text: impl Into<SharedString>,
         back: gpui::Hsla,
         ink: gpui::Hsla,

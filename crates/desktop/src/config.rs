@@ -32,6 +32,10 @@ pub struct Slot {
     /// Identifies the widget and its storage, so it must never change.
     #[serde(default)]
     pub instance: String,
+    /// The name of the screen it is on, such as `"DP-1"`; the main one when
+    /// absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
     /// Cells from the left edge, or from the right edge when negative.
     pub x: i32,
     /// Cells from the top edge, or from the bottom edge when negative.
@@ -52,6 +56,7 @@ impl Slot {
         Self {
             id: id.into(),
             instance: String::new(),
+            screen: None,
             x,
             y,
             size: None,

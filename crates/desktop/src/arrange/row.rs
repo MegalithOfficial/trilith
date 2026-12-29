@@ -2,7 +2,7 @@ use super::*;
 
 impl Arrange {
     pub(super) fn fitting<'a>(&self, offers: impl Iterator<Item = &'a Offer>) -> usize {
-        let mut left = self.screen.0 - 2. * (PADDING + ARROW) - 32. + BETWEEN;
+        let mut left = self.width - 2. * (PADDING + ARROW) - 32. + BETWEEN;
         let fitting = offers
             .take_while(|offer| {
                 left -= offer.width() + BETWEEN;
@@ -150,19 +150,20 @@ impl Arrange {
             None => widget.sizes.clone(),
         };
         let now = desk::size_of(slot, Some(&widget));
-        let (others, area) = (
-            desk.others(instance, self.screen),
-            desk.area(slot, self.screen),
-        );
+        let Some(screen) = desk.screen_of(slot) else {
+            return;
+        };
+        let (others, screen) = (desk.others(instance, screen), screen.size());
+        let area = desk.area(slot, screen);
         let here = (slot.x, slot.y);
-        let fits = |size: &&Size| Area::new(here, **size, self.screen).fits(&others, self.screen);
+        let fits = |size: &&Size| Area::new(here, **size, screen).fits(&others, screen);
         let place = if sizes.contains(&now) {
             Some((now, here))
         } else if let Some(size) = sizes.iter().find(fits) {
             Some((*size, here))
         } else {
             sizes.iter().find_map(|size| {
-                let spot = layout::snap((area.left, area.top), *size, &others, self.screen)?;
+                let spot = layout::snap((area.left, area.top), *size, &others, screen)?;
                 Some((*size, spot))
             })
         };
@@ -401,6 +402,7 @@ impl Arrange {
 
     pub(super) fn grip(&self, index: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.weak_entity();
+        let origin = self.origin;
         canvas(
             |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
             move |bounds, hitbox, window, _| {
@@ -414,7 +416,7 @@ impl Arrange {
                     let _ = this.update(cx, |this, _| {
                         this.pressed = Some(Pressed {
                             target: Target::Offer(index),
-                            at: at(event.position),
+                            at: shared(event.position, origin),
                             grip: at(event.position - bounds.origin),
                         });
                     });
@@ -461,17 +463,14 @@ impl Arrange {
                     .text_color(colors.on_accent)
                     .hover(|style| style.opacity(0.9))
                     .child("Apply")
-                    .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.apply(cx))),
             )
             .child(if can_undo {
                 plain("Undo").on_click(cx.listener(|this, _, _, cx| this.undo(cx)))
             } else {
                 button("Undo").cursor_default().opacity(0.4).child("Undo")
             })
-            .child(
-                plain("Cancel")
-                    .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx))),
-            )
+            .child(plain("Cancel").on_click(cx.listener(|this, _, _, cx| this.cancel(cx))))
             .child(
                 div()
                     .id("fold")

@@ -32,7 +32,10 @@ unicode-segmentation = "1"
 zbus = "5"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 ureq = "3"
+uuid = { version = "1", features = ["v5"] }
 wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
 x11rb = { version = "0.13", features = ["randr"] }
 
 [dev-dependencies]

@@ -6,7 +6,7 @@ use crate::{
     config::{self, Config},
     desk::background,
     desk::wallpaper::Palette,
-    desk::{self, Desk, place},
+    desk::{self, Desk, place, screens},
     packages::build,
     tile::scene::Files,
     tile::style::{Style, Surroundings},
@@ -46,7 +46,7 @@ fn open(project: Project, cx: &mut App) -> Result<()> {
         widgets: Vec::new(),
         ..Config::default()
     };
-    cx.set_global(Desk::new(runtime.clone(), config, None));
+    cx.set_global(Desk::new(runtime.clone(), config, screens::unknown(), None));
 
     let shown = project.design.as_ref().unwrap_or(&project.widget);
     let name = shown.file_name().unwrap_or_default().to_string_lossy();
@@ -64,7 +64,7 @@ fn open(project: Project, cx: &mut App) -> Result<()> {
         ..Default::default()
     };
     let opened = cx.open_window(options, move |window, cx| {
-        let picture = desk::wallpaper(cx);
+        let picture = desk::wallpaper(&screens::unknown());
         let palette = picture.as_ref().map(|picture| picture.palette());
         let dark = picture.is_none_or(|picture| picture.is_dark(0., 0., 1., 1.));
         let around = (palette.unwrap_or_default(), dark);

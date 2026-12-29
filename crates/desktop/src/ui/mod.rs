@@ -73,7 +73,7 @@ pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
 }
 
 pub fn button(
-    id: &'static str,
+    id: impl Into<gpui::ElementId>,
     text: impl Into<SharedString>,
     back: Hsla,
     ink: Hsla,

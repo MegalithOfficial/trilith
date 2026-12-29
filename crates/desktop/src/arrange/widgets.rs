@@ -11,7 +11,9 @@ impl Arrange {
         let mut moving = false;
         let mut frames = Vec::new();
         for slot in &desk.config.widgets {
-            let area = desk.area(slot, self.screen);
+            let Some(area) = desk.placed(slot) else {
+                continue;
+            };
             let mut target = frame(&area);
             let shown = self.shown.entry(slot.instance.clone()).or_insert(target);
             if let Some(Drag {
@@ -21,7 +23,7 @@ impl Arrange {
             }) = held
                 && *instance == slot.instance
             {
-                let (x, y) = at(window.mouse_position());
+                let (x, y) = self.pointer;
                 for (index, grip) in [grip.0, grip.1].into_iter().enumerate() {
                     moving |= ease(&mut shown[index + 2], target[index + 2], seconds);
                     target[index] = [x, y][index] - grip * shown[index + 2] / target[index + 2];
@@ -48,9 +50,11 @@ impl Arrange {
             let size = desk
                 .slot(instance)
                 .map(|slot| desk::size_of(slot, desk.manifest(instance).as_deref()));
-            let target = spot
-                .zip(size)
-                .map(|(spot, size)| frame(&Area::new(spot, size, self.screen)));
+            let target = spot.as_ref().zip(size).and_then(|((name, spot), size)| {
+                let screen = desk.screens.iter().find(|screen| screen.name == *name)?;
+                let area = Area::new(*spot, size, screen.size());
+                Some(frame(&area.shifted(screen.origin())))
+            });
             match (&mut self.landing, target) {
                 (Some(landing), Some(target)) => moving |= ease_all(landing, target, seconds),
                 (landing, target) => *landing = target,
@@ -72,29 +76,37 @@ impl Arrange {
         let Some(slot) = desk.slot(&drag.instance) else {
             return Vec::new();
         };
-        let area = match drag.hold {
+        let (name, spot) = match &drag.hold {
             Hold::Move { spot: None, .. } => return Vec::new(),
             Hold::Move {
-                spot: Some(spot), ..
-            } => {
-                let size = desk::size_of(slot, desk.manifest(&slot.instance).as_deref());
-                Area::new(spot, size, self.screen)
-            }
-            Hold::Resize { .. } => desk.area(slot, self.screen),
+                spot: Some((name, spot)),
+                ..
+            } => (Some(name), *spot),
+            Hold::Resize { .. } => (None, (slot.x, slot.y)),
         };
+        let screen = match name {
+            Some(name) => desk.screens.iter().find(|screen| screen.name == *name),
+            None => desk.screen_of(slot),
+        };
+        let Some(screen) = screen else {
+            return Vec::new();
+        };
+        let size = desk::size_of(slot, desk.manifest(&slot.instance).as_deref());
+        let area = Area::new(spot, size, screen.size());
+        let (left, top) = screen.origin();
         const PAST: f32 = 24.;
-        let guides = layout::guides(&area, &desk.others(&drag.instance, self.screen));
+        let guides = layout::guides(&area, &desk.others(&drag.instance, screen));
         let line = |guide: layout::Guide| {
             let (from, length) = (guide.from - PAST, guide.to - guide.from + 2. * PAST);
             let line = div().absolute().bg(color);
             if guide.upright {
-                line.left(px(guide.at - 0.5))
-                    .top(px(from))
+                line.left(px(left + guide.at - 0.5))
+                    .top(px(top + from))
                     .w(px(1.))
                     .h(px(length))
             } else {
-                line.left(px(from))
-                    .top(px(guide.at - 0.5))
+                line.left(px(left + from))
+                    .top(px(top + guide.at - 0.5))
                     .w(px(length))
                     .h(px(1.))
             }
@@ -129,6 +141,7 @@ impl Arrange {
         let [_, _, full_width, full_height] = frame(&area);
         let tile = open.tile.clone();
         let press = instance.clone();
+        let origin = self.origin;
         Some(
             div()
                 .id(SharedString::from(format!("widget {instance}")))
@@ -159,7 +172,7 @@ impl Arrange {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, event: &gpui::MouseDownEvent, _, _| {
-                                let (x, y) = at(event.position);
+                                let (x, y) = shared(event.position, origin);
                                 this.pressed = Some(Pressed {
                                     target: Target::Widget(press.clone()),
                                     at: (x, y),
@@ -214,7 +227,8 @@ impl Arrange {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                                this.take_corner(&instance, corner, event.position, cx);
+                                let position = shared(event.position, origin);
+                                this.take_corner(&instance, corner, position, cx);
                                 cx.stop_propagation();
                             }),
                         )

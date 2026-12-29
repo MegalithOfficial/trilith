@@ -214,6 +214,24 @@ impl Shell {
                 shell.wear_everywhere(style.clone(), cx);
             }))
         });
+        let elsewhere: Vec<_> = match &self.page {
+            Some(Page::Placed(instance)) => {
+                let desk = cx.global::<Desk>();
+                let slot = desk.slot(instance);
+                let here = slot
+                    .and_then(|slot| desk.screen_of(slot))
+                    .map(|screen| &screen.name);
+                let names = desk.screens.iter().map(|screen| screen.name.clone());
+                names.filter(|name| Some(name) != here).collect()
+            }
+            _ => Vec::new(),
+        };
+        let elsewhere = elsewhere.into_iter().map(|name| {
+            let label = SharedString::from(format!("Move to {name}"));
+            self.button(label.clone(), label, colors.hover, colors.ink)
+                .on_click(cx.listener(move |shell, _, _, cx| shell.move_to(&name, cx)))
+        });
+        let elsewhere: Vec<_> = elsewhere.collect();
         let content = match part {
             Part::Look => div()
                 .child(self.looks(&slot, &manifest, &looks, colors, cx))
@@ -223,6 +241,7 @@ impl Shell {
                         .flex()
                         .gap(px(8.))
                         .children(everywhere)
+                        .children(elsewhere)
                         .child(
                             self.button("make", "Make your own style", colors.hover, colors.ink)
                                 .on_click(cx.listener(move |shell, _, _, cx| {

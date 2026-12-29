@@ -4,7 +4,8 @@ const before = workspace.activeWindow;
 const away = workspace.stackingOrder.filter(window =>
     window.normalWindow && window.minimizable && !window.minimized
     && (window.desktops.length === 0 || window.desktops.includes(workspace.currentDesktop)));
-let ours = null;
+let ours = []; // One for every screen.
+let opened = false;
 let back = false;
 
 function restore() {
@@ -24,12 +25,17 @@ function restore() {
 }
 
 workspace.windowAdded.connect(window => {
-    if (!ours && window.pid === PROGRAM) {
-        ours = window;
+    if (window.pid === PROGRAM) {
+        ours.push(window);
+        opened = true;
     }
 });
 workspace.windowRemoved.connect(window => {
-    if (window === ours) {
+    if (!ours.includes(window)) {
+        return;
+    }
+    ours = ours.filter(other => other !== window);
+    if (ours.length === 0) {
         restore();
     }
 });
@@ -38,7 +44,7 @@ const patience = new QTimer();
 patience.interval = 4000;
 patience.singleShot = true;
 patience.timeout.connect(() => {
-    if (!ours) {
+    if (!opened) {
         restore();
     }
 });

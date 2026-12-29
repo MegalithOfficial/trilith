@@ -1,5 +1,6 @@
+use crate::desk::{layout::Area, screens::Screen};
 use anyhow::{Context, Result, bail};
-use gpui::{App, Bounds, Pixels, Window, point, px, size};
+use gpui::{App, Bounds, Pixels, Window};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     collections::HashSet,
@@ -145,53 +146,60 @@ impl X11 {
         Ok(reply.value32().into_iter().flatten().collect())
     }
 
-    /// Left, top, right and bottom.
-    fn free_pixels(&self) -> Result<[i32; 4]> {
+    /// The primary one first.
+    pub fn screens(&self, cx: &App) -> Option<Vec<Screen>> {
+        let whole = cx.primary_display()?.bounds().size.width;
+        let scale = f32::from(self.width) / f32::from(whole);
+        self.monitors(scale)
+            .inspect_err(|error| eprintln!("trilith: couldn't look at the screens: {error:#}"))
+            .ok()
+            .filter(|screens| !screens.is_empty())
+    }
+
+    fn monitors(&self, scale: f32) -> Result<Vec<Screen>> {
         let monitors = self
             .connection
             .randr_get_monitors(self.root, true)?
-            .reply()?
-            .monitors;
-        let monitor = monitors
-            .iter()
-            .find(|monitor| monitor.primary)
-            .or(monitors.first())
-            .context("there is no monitor")?;
-        let (x, y) = (i32::from(monitor.x), i32::from(monitor.y));
-        let whole = [
-            x,
-            y,
-            x + i32::from(monitor.width),
-            y + i32::from(monitor.height),
-        ];
+            .reply()?;
+        let mut monitors = monitors.monitors;
+        monitors.sort_by_key(|monitor| !monitor.primary);
         let current = self.numbers(self.atoms._NET_CURRENT_DESKTOP)?;
         let current = current.first().map_or(0, |&index| index as usize);
         let areas = self.numbers(self.atoms._NET_WORKAREA)?;
         let (areas, _) = areas.as_chunks::<4>();
-        let Some(&[left, top, width, height]) = areas.get(current).or(areas.first()) else {
-            return Ok(whole);
-        };
-        let area = [
-            whole[0].max(left as i32),
-            whole[1].max(top as i32),
-            whole[2].min((left + width) as i32),
-            whole[3].min((top + height) as i32),
-        ];
-        let sound = area[0] < area[2] && area[1] < area[3];
-        Ok(if sound { area } else { whole })
-    }
-
-    pub fn free(&self, cx: &App) -> Option<Bounds<Pixels>> {
-        let whole = cx.primary_display()?.bounds().size.width;
-        let scale = f32::from(self.width) / f32::from(whole);
-        let [left, top, right, bottom] = self
-            .free_pixels()
-            .ok()?
-            .map(|pixels| px(pixels as f32 / scale));
-        Some(Bounds::new(
-            point(left, top),
-            size(right - left, bottom - top),
-        ))
+        let work = areas.get(current).or(areas.first());
+        let mut screens = Vec::new();
+        for monitor in monitors {
+            let name = self.connection.get_atom_name(monitor.name)?.reply()?.name;
+            let area = |[left, top, right, bottom]: [i32; 4]| Area {
+                left: left as f32 / scale,
+                top: top as f32 / scale,
+                right: right as f32 / scale,
+                bottom: bottom as f32 / scale,
+            };
+            let (x, y) = (i32::from(monitor.x), i32::from(monitor.y));
+            let whole = [
+                x,
+                y,
+                x + i32::from(monitor.width),
+                y + i32::from(monitor.height),
+            ];
+            let name = String::from_utf8_lossy(&name).into_owned();
+            let mut screen = Screen::new(name, area(whole));
+            if let Some(&[left, top, width, height]) = work {
+                let free = [
+                    whole[0].max(left as i32),
+                    whole[1].max(top as i32),
+                    whole[2].min((left + width) as i32),
+                    whole[3].min((top + height) as i32),
+                ];
+                if free[0] < free[2] && free[1] < free[3] {
+                    screen.free = area(free);
+                }
+            }
+            screens.push(screen);
+        }
+        Ok(screens)
     }
 
     pub fn settle(&self, window: &Window, role: Role, bounds: Bounds<Pixels>) {

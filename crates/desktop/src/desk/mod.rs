@@ -3,6 +3,7 @@ pub mod layout;
 pub mod looks;
 pub mod menu;
 pub mod remote;
+pub mod screens;
 pub mod wallpaper;
 pub mod x11;
 
@@ -11,6 +12,7 @@ use crate::{
     arrange::{self, Arranging},
     config::{self, Config, Slot},
     desk::layout::{Area, Spot, margin},
+    desk::screens::Screen,
     desk::wallpaper::{Palette, Wallpaper},
     desk::x11::Role,
     packages::{
@@ -23,6 +25,7 @@ use crate::{
     ui::input,
 };
 use anyhow::{Context as _, Result};
+use async_channel::Receiver;
 use gpui::{
     AnyWindowHandle, App, Bounds, ClipboardItem, Entity, Global, SystemNotification,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
@@ -42,6 +45,8 @@ use trilith_runtime::{
 pub struct Desk {
     pub runtime: Arc<Runtime>,
     pub config: Config,
+    /// The main one first. Never empty.
+    pub screens: Vec<Screen>,
     pub open: HashMap<String, Open>,
     picture: Option<Wallpaper>,
     pub palette: Palette,
@@ -71,10 +76,16 @@ impl Open {
 }
 
 impl Desk {
-    pub fn new(runtime: Arc<Runtime>, config: Config, picture: Option<Wallpaper>) -> Self {
+    pub fn new(
+        runtime: Arc<Runtime>,
+        config: Config,
+        screens: Vec<Screen>,
+        picture: Option<Wallpaper>,
+    ) -> Self {
         Self {
             runtime,
             config,
+            screens,
             open: HashMap::new(),
             palette: picture.as_ref().map(Wallpaper::palette).unwrap_or_default(),
             picture,
@@ -101,11 +112,33 @@ impl Desk {
         Area::new((slot.x, slot.y), size, screen)
     }
 
-    pub fn others(&self, except: &str, screen: (f32, f32)) -> Vec<Area> {
+    /// None while that screen isn't connected.
+    pub fn screen_of(&self, slot: &Slot) -> Option<&Screen> {
+        match &slot.screen {
+            Some(name) => self.screens.iter().find(|screen| screen.name == *name),
+            None => self.screens.first(),
+        }
+    }
+
+    pub fn put(&self, slot: &mut Slot, screen: &Screen, spot: Spot) {
+        let is_main = self.screens.first().is_some_and(|main| main == screen);
+        slot.screen = (!is_main).then(|| screen.name.clone());
+        (slot.x, slot.y) = spot;
+    }
+
+    /// In the coordinates that all screens share.
+    pub fn placed(&self, slot: &Slot) -> Option<Area> {
+        let screen = self.screen_of(slot)?;
+        Some(self.area(slot, screen.size()).shifted(screen.origin()))
+    }
+
+    /// The areas of the other widgets on a screen.
+    pub fn others(&self, except: &str, screen: &Screen) -> Vec<Area> {
         let slots = self.config.widgets.iter();
         slots
             .filter(|slot| slot.instance != except)
-            .map(|slot| self.area(slot, screen))
+            .filter(|slot| self.screen_of(slot).is_some_and(|other| other == screen))
+            .map(|slot| self.area(slot, screen.size()))
             .collect()
     }
 
@@ -114,8 +147,12 @@ impl Desk {
         picture.is_none_or(|picture| picture.is_dark(0.3, 0.2, 0.7, 0.8))
     }
 
-    fn is_dark(&self, spot: Spot, size: Size, screen: (f32, f32)) -> bool {
-        let area = Area::new(spot, size, screen);
+    fn is_dark(&self, slot: &Slot, size: Size) -> bool {
+        let screen = self.screen_of(slot).or(self.screens.first());
+        let Some(screen) = screen.map(Screen::size) else {
+            return true;
+        };
+        let area = Area::new((slot.x, slot.y), size, screen);
         self.picture.as_ref().is_none_or(|picture| {
             picture.is_dark(
                 (area.left / screen.0).max(0.),
@@ -125,16 +162,6 @@ impl Desk {
             )
         })
     }
-}
-
-fn screen(cx: &App) -> (f32, f32) {
-    if let Some(free) = x11::get().and_then(|x11| x11.free(cx)) {
-        return (free.size.width.into(), free.size.height.into());
-    }
-    cx.primary_display().map_or((1920., 1080.), |display| {
-        let size = display.bounds().size;
-        (size.width.into(), size.height.into())
-    })
 }
 
 pub fn place(size: Size, dark: bool, palette: &Palette) -> Place {
@@ -152,11 +179,11 @@ pub fn place(size: Size, dark: bool, palette: &Palette) -> Place {
     }
 }
 
-pub fn wallpaper(cx: &App) -> Option<Wallpaper> {
+pub fn wallpaper(screens: &[Screen]) -> Option<Wallpaper> {
     let (path, _) = background::current()?;
-    let aspect = cx.primary_display().map_or(16. / 9., |display| {
-        let size = display.bounds().size;
-        size.width / size.height
+    let aspect = screens.first().map_or(16. / 9., |screen| {
+        let (width, height) = screen.whole.size();
+        width / height
     });
     Wallpaper::read(&path, aspect).ok()
 }
@@ -244,7 +271,6 @@ fn add(index: usize, slot: &Slot, cx: &mut App) -> Result<()> {
     }
     let style = load_style(slot, cx)?;
     let (design, files) = wanted_design(slot, cx);
-    let screen = screen(cx);
     let desk = cx.global::<Desk>();
     let package = load_widget(&desk.runtime, &slot.id);
     let manifest = package
@@ -254,7 +280,7 @@ fn add(index: usize, slot: &Slot, cx: &mut App) -> Result<()> {
     let size = size_of(slot, manifest.as_deref());
     let around = Surroundings {
         swatch: desk.palette.tiles[index % desk.palette.tiles.len()],
-        dark: desk.is_dark((slot.x, slot.y), size, screen),
+        dark: desk.is_dark(slot, size),
     };
     let sizes = Open::sizes(design.as_ref(), manifest.as_deref());
     let widget = match package {
@@ -300,15 +326,18 @@ pub fn open_window(slot: &Slot, cx: &mut App) {
     let before = open.window.take();
     let tile = open.tile.clone();
     let size_ = tile.read(cx).size;
-    let on_x11 = x11::get().and_then(|x11| {
-        let free = x11.free(cx)?;
-        let screen = (free.size.width.into(), free.size.height.into());
-        let area = Area::new((slot.x, slot.y), size_, screen);
+    let Some(screen) = cx.global::<Desk>().screen_of(slot).cloned() else {
+        close(before, cx);
+        return;
+    };
+    let on_x11 = x11::get().map(|x11| {
+        let area = Area::new((slot.x, slot.y), size_, screen.size());
+        let area = area.shifted(screen.origin());
         let bounds = Bounds::new(
-            free.origin + point(px(area.left), px(area.top)),
+            point(px(area.left), px(area.top)),
             size(px(config::width(size_)), px(config::height(size_))),
         );
-        Some((x11, bounds))
+        (x11, bounds)
     });
     let horizontal = if slot.x < 0 {
         Anchor::RIGHT
@@ -351,6 +380,10 @@ pub fn open_window(slot: &Slot, cx: &mut App) {
             })
         },
         focus: false,
+        display_id: match on_x11 {
+            Some(_) => None,
+            None => screens::display(&screen.name, cx),
+        },
         ..Default::default()
     };
     let shown = tile.clone();
@@ -403,7 +436,7 @@ fn change(before: &Slot, slot: &Slot, restyle: bool, cx: &mut App) -> Result<()>
     };
     let (tile, window) = (open.tile.clone(), open.window);
     let size_ = size_of(slot, open.manifest.as_deref());
-    let dark = desk.is_dark((slot.x, slot.y), size_, screen(cx));
+    let dark = desk.is_dark(slot, size_);
     let place = place(size_, dark, &desk.palette);
     let style = restyle.then(|| load_style(slot, cx)).transpose()?;
     let design = (before.design != slot.design).then(|| wanted_design(slot, cx));
@@ -438,7 +471,7 @@ fn change(before: &Slot, slot: &Slot, restyle: bool, cx: &mut App) -> Result<()>
         cx.notify();
         resized
     });
-    let moved = (before.x, before.y) != (slot.x, slot.y);
+    let moved = (&before.screen, before.x, before.y) != (&slot.screen, slot.x, slot.y);
     /* Layer shell windows are anchored to their edge. X11 windows have to be
     moved when their size changes. */
     if moved || (resized && x11::get().is_some()) {
@@ -511,29 +544,42 @@ pub fn edit_slot(instance: &str, cx: &mut App, change: impl FnOnce(&mut Slot)) {
 
 /// Prefers the size it has. None when there is no room for any.
 pub fn room(instance: &str, sizes: &[Size], cx: &App) -> Option<Size> {
-    let (desk, screen) = (cx.global::<Desk>(), screen(cx));
+    let desk = cx.global::<Desk>();
     let slot = desk.slot(instance)?;
     let now = size_of(slot, desk.manifest(instance).as_deref());
     if sizes.contains(&now) {
         return Some(now);
     }
+    let screen = desk.screen_of(slot)?;
     let others = desk.others(instance, screen);
-    let fits = |size: &&Size| Area::new((slot.x, slot.y), **size, screen).fits(&others, screen);
+    let fits = |size: &&Size| {
+        Area::new((slot.x, slot.y), **size, screen.size()).fits(&others, screen.size())
+    };
     sizes.iter().find(fits).copied()
 }
 
-pub fn add_near(mut slot: Slot, cx: &mut App) {
-    let (desk, screen) = (cx.global::<Desk>(), screen(cx));
-    let size = size_of(&slot, packages::widget(&slot.id).as_ref());
-    let others = desk.others("", screen);
-    let fits = |spot: &Spot| Area::new(*spot, size, screen).fits(&others, screen);
+/// Where it is if that is free, or the first free place.
+fn free_spot(desk: &Desk, slot: &Slot, except: &str, screen: &Screen) -> Option<Spot> {
+    let size = size_of(slot, packages::widget(&slot.id).as_ref());
+    let (others, all) = (desk.others(except, screen), screen.size());
+    let fits = |spot: &Spot| Area::new(*spot, size, all).fits(&others, all);
     let cells = |length: f32| 0..(length / config::PITCH) as i32;
-    let mut free = cells(screen.0).flat_map(|x| cells(screen.1).map(move |y| (x, y)));
-    let here = (slot.x, slot.y);
-    let Some(spot) = Some(here).filter(fits).or_else(|| free.find(fits)) else {
+    let mut free = cells(all.0).flat_map(|x| cells(all.1).map(move |y| (x, y)));
+    Some((slot.x, slot.y))
+        .filter(fits)
+        .or_else(|| free.find(fits))
+}
+
+pub fn add_near(mut slot: Slot, cx: &mut App) {
+    let desk = cx.global::<Desk>();
+    let first = desk.screen_of(&slot).into_iter();
+    let place = first
+        .chain(&desk.screens)
+        .find_map(|screen| Some((screen, free_spot(desk, &slot, "", screen)?)));
+    let Some((screen, spot)) = place else {
         return;
     };
-    (slot.x, slot.y) = spot;
+    desk.put(&mut slot, screen, spot);
     if slot.instance.is_empty() || desk.slot(&slot.instance).is_some() {
         slot.instance = arrange::new_name(&slot.id, desk);
     }
@@ -544,6 +590,16 @@ pub fn add_near(mut slot: Slot, cx: &mut App) {
     if let Some(now) = &mut cx.global_mut::<Desk>().arranging {
         now.history.push(before);
     }
+}
+
+/// None if there is no room on that screen.
+pub fn moved_to(instance: &str, screen: &str, cx: &App) -> Option<Slot> {
+    let desk = cx.global::<Desk>();
+    let mut slot = desk.slot(instance)?.clone();
+    let screen = desk.screens.iter().find(|other| other.name == screen)?;
+    let spot = free_spot(desk, &slot, instance, screen)?;
+    desk.put(&mut slot, screen, spot);
+    Some(slot)
 }
 
 pub fn reload(kind: Kind, id: &str, widget: Option<&str>, cx: &mut App) {
@@ -645,20 +701,84 @@ fn follow_settings(cx: &mut App) -> Result<()> {
     Ok(())
 }
 
-fn follow_area(cx: &mut App) -> Result<()> {
-    if x11::get().is_none() {
-        return Ok(());
+fn use_screens(screens: Vec<Screen>, cx: &mut App) {
+    let desk = cx.global_mut::<Desk>();
+    let before = std::mem::replace(&mut desk.screens, screens);
+    if desk.arranging.is_some() {
+        if desk.screens != before {
+            arrange::refresh(cx);
+        }
+        return;
     }
-    let changes = x11::follow()?;
+    let main = before.first().map(|screen| screen.name.clone());
+    for slot in cx.global::<Desk>().config.widgets.clone() {
+        let desk = cx.global::<Desk>();
+        let was = slot.screen.clone().or_else(|| main.clone());
+        let stays = desk.screen_of(&slot).map(|screen| &screen.name) == was.as_ref();
+        let window = desk.open.get(&slot.instance).and_then(|open| open.window);
+        // The compositor closes the windows on a screen that is unplugged.
+        let is_open = window.is_some_and(|window| window.update(cx, |_, _, _| ()).is_ok());
+        if !stays || !is_open || x11::get().is_some() {
+            open_window(&slot, cx);
+        }
+    }
+}
+
+type Changes = Option<Receiver<Vec<Screen>>>;
+
+fn look_at_screens(cx: &App) -> (Vec<Screen>, Changes) {
+    if let Some(x11) = x11::get() {
+        return (x11.screens(cx).unwrap_or_else(screens::unknown), None);
+    }
+    let followed = screens::follow().and_then(|changes| {
+        let now = changes.recv_blocking()?;
+        Ok((screens::without_panels(now), Some(changes)))
+    });
+    followed.unwrap_or_else(|error| {
+        eprintln!("trilith: couldn't look at the screens: {error:#}");
+        (screens::unknown(), None)
+    })
+}
+
+fn follow_screens(changes: Changes, cx: &mut App) -> Result<()> {
+    let on_x11 = match x11::get() {
+        Some(_) => Some(x11::follow()?),
+        None => None,
+    };
     cx.spawn(async move |cx| {
-        while changes.recv().await.is_ok() {
+        loop {
+            let mut found = Vec::new();
+            match (&on_x11, &changes) {
+                (Some(on_x11), _) => {
+                    if on_x11.recv().await.is_err() {
+                        return;
+                    }
+                }
+                (None, Some(changes)) => match changes.recv().await {
+                    Ok(screens) => found = screens,
+                    Err(_) => return,
+                },
+                (None, None) => return,
+            }
             cx.background_executor()
                 .timer(Duration::from_millis(300))
                 .await;
-            while changes.try_recv().is_ok() {}
+            while on_x11.as_ref().is_some_and(|more| more.try_recv().is_ok()) {}
+            while let Some(Ok(newer)) = changes.as_ref().map(|more| more.try_recv()) {
+                found = newer;
+            }
+            if on_x11.is_none() {
+                found = cx
+                    .background_executor()
+                    .spawn(async move { screens::without_panels(found) })
+                    .await;
+            }
             cx.update(|cx| {
-                for slot in cx.global::<Desk>().config.widgets.clone() {
-                    open_window(&slot, cx);
+                if let Some(now) = x11::get().and_then(|x11| x11.screens(cx)) {
+                    found = now;
+                }
+                if !found.is_empty() {
+                    use_screens(found, cx);
                 }
             });
         }
@@ -724,14 +844,15 @@ pub fn start(cx: &mut App) -> Result<()> {
         .iter()
         .map(|slot| (&slot.id, &slot.design))
         .collect();
+    let (screens, changes) = look_at_screens(cx);
     let picture = std::thread::scope(|scope| {
         for (widget, design) in programs {
             let runtime = &runtime;
             scope.spawn(move || compile(runtime, widget, design.as_deref()));
         }
-        wallpaper(cx)
+        wallpaper(&screens)
     });
-    cx.set_global(Desk::new(runtime.into(), config, picture));
+    cx.set_global(Desk::new(runtime.into(), config, screens, picture));
     cx.spawn(async move |cx| {
         while let Some((instance, event)) = events.recv().await {
             cx.update(|cx| answer(instance, event, cx));
@@ -758,8 +879,8 @@ pub fn start(cx: &mut App) -> Result<()> {
     if widgets.is_empty() {
         app::open(None, cx);
     }
-    if let Err(error) = follow_area(cx) {
-        eprintln!("trilith: widgets won't follow the panels: {error:#}");
+    if let Err(error) = follow_screens(changes, cx) {
+        eprintln!("trilith: widgets won't follow the screens: {error:#}");
     }
     if let Err(error) = follow_settings(cx) {
         eprintln!("trilith: changes to the settings need a restart: {error:#}");

@@ -2,7 +2,7 @@ use crate::{
     app, arrange,
     config::Value,
     desk::{
-        self, Desk, looks,
+        self, Desk, looks, screens,
         x11::{self, Role},
     },
     packages,
@@ -80,9 +80,12 @@ pub fn open(instance: &str, position: Point<Pixels>, window: &mut Window, cx: &m
     let menu = cx.new(|cx| Menu::new(instance, cx));
     let height = menu.read(cx).height(cx);
     let on_x11 = x11::get().and_then(|x11| {
-        let free = x11.free(cx)?;
-        let size = size(px(WIDTH), px(height).min(free.size.height));
         let corner = window.bounds().origin + position;
+        let screens = &cx.global::<Desk>().screens;
+        let screen = screens::at(screens, (corner.x.into(), corner.y.into()))?;
+        let ((left, top), (width, height_)) = (screen.origin(), screen.size());
+        let free = Bounds::new(point(px(left), px(top)), size(px(width), px(height_)));
+        let size = size(px(WIDTH), px(height).min(free.size.height));
         let origin = point(
             corner.x.min(free.right() - size.width).max(free.left()),
             corner.y.min(free.bottom() - size.height).max(free.top()),

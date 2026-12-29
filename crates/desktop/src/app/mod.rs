@@ -502,6 +502,28 @@ impl Shell {
         }
     }
 
+    fn move_to(&mut self, screen: &str, cx: &mut Context<Self>) {
+        let Some(Page::Placed(name)) = &self.page else {
+            return;
+        };
+        if cx.global::<Desk>().arranging.is_some() {
+            return;
+        }
+        match desk::moved_to(name, screen, cx) {
+            Some(moved) => {
+                self.problem = None;
+                desk::edit(cx, |config| {
+                    let mut slots = config.widgets.iter_mut();
+                    if let Some(slot) = slots.find(|slot| slot.instance == moved.instance) {
+                        *slot = moved;
+                    }
+                });
+            }
+            None => self.problem = Some(format!("{screen} has no room for it").into()),
+        }
+        cx.notify();
+    }
+
     fn remove(&mut self, cx: &mut Context<Self>) {
         let Some(Page::Placed(name)) = self.page.clone() else {
             return;

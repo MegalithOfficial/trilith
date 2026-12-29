@@ -11,6 +11,7 @@ use crate::{
     desk::looks,
     desk::{
         self, Desk, Open, background,
+        screens::{self, Screen},
         x11::{self, Role},
     },
     packages,
@@ -18,10 +19,11 @@ use crate::{
     ui::{self, Colors, icon},
 };
 use gpui::{
-    AnyElement, App, Bounds, Context, CursorStyle, DispatchPhase, Entity, FocusHandle,
-    KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point, RenderImage,
-    SharedString, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
-    canvas, div, img, layer_shell::*, prelude::*, px, rgb,
+    AnyElement, AnyWindowHandle, App, Bounds, Context, CursorStyle, DispatchPhase, Entity,
+    FocusHandle, Global, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, ObjectFit,
+    Pixels, Point, RenderImage, SharedString, WeakEntity, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowHandle, WindowKind, WindowOptions, canvas, div, img, layer_shell::*, point,
+    prelude::*, px, rgb, size,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -71,7 +73,8 @@ const CORNERS: [Corner; 4] = [
 enum Hold {
     Move {
         grip: (f32, f32),
-        spot: Option<Spot>,
+        /// The name of a screen and where on it.
+        spot: Option<(String, Spot)>,
     },
     Resize {
         corner: Corner,
@@ -123,8 +126,26 @@ impl Offer {
     }
 }
 
+struct Pane {
+    screen: String,
+    area: Area,
+    window: AnyWindowHandle,
+}
+
+struct Current(WeakEntity<Arrange>);
+
+impl Global for Current {}
+
+/// All windows show this same view, each its own part. Places are in the
+/// coordinates that the screens share, unless they are cells.
 struct Arrange {
-    screen: (f32, f32),
+    panes: Vec<Pane>,
+    /// The corner of the window that is being drawn.
+    origin: (f32, f32),
+    pointer: (f32, f32),
+    /// The screen with the row, and its width.
+    dock: String,
+    width: f32,
     shelf: Shelf,
     offers: Vec<Offer>,
     first: usize,
@@ -162,7 +183,9 @@ pub fn open_with(new: Option<Slot>, cx: &mut App) {
     if let Some(slot) = new {
         desk::add_near(slot, cx);
     }
+    let screens = desk_screens(cx);
     let hiding = cx.background_executor().spawn(async {
+        let screens = screens::without_panels(screens);
         let hidden = Hidden::new();
         let covers = match x11::get() {
             Some(x11) => !x11.is_composited(),
@@ -174,74 +197,158 @@ pub fn open_with(new: Option<Slot>, cx: &mut App) {
                 app::picture(&path).ok().map(Arc::new)
             })
             .flatten();
-        (hidden, covers, cover)
+        (screens, hidden, covers, cover)
     });
     cx.spawn(async move |cx| {
-        let (hidden, covers, cover) = hiding.await;
-        let opened = cx.update(|cx| {
-            let on_x11 = x11::get().and_then(|x11| Some((x11, x11.free(cx)?)));
-            let options = WindowOptions {
-                titlebar: None,
-                window_bounds: Some(WindowBounds::Windowed(
-                    on_x11.map_or_else(Bounds::default, |(_, free)| free),
-                )),
-                app_id: Some("dev.megalith.Trilith".into()),
-                window_background: WindowBackgroundAppearance::Transparent,
-                kind: if on_x11.is_some() {
-                    WindowKind::PopUp
-                } else {
-                    WindowKind::LayerShell(LayerShellOptions {
-                        namespace: "dock".into(),
-                        layer: if hidden.is_some() {
-                            Layer::Bottom
-                        } else {
-                            Layer::Top
-                        },
-                        anchor: Anchor::LEFT | Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM,
-                        keyboard_interactivity: KeyboardInteractivity::Exclusive,
-                        ..Default::default()
-                    })
-                },
-                ..Default::default()
-            };
-            cx.open_window(options, move |window, cx| {
-                if let Some((x11, free)) = on_x11 {
-                    x11.settle(window, Role::Desktop, free);
-                    if let Some(hidden) = &hidden {
-                        hidden.begin(window, cx);
-                    }
-                }
-                let view = cx.new(|cx| Arrange {
-                    covers,
-                    cover,
-                    ..Arrange::new(hidden, cx)
-                });
-                view.read(cx).focus.clone().focus(window, cx);
-                view
-            })
+        let (screens, hidden, covers, cover) = hiding.await;
+        let view = cx.update(|cx| {
+            cx.global_mut::<Desk>().screens = screens;
+            let view = cx.new(|cx| Arrange {
+                covers,
+                cover,
+                ..Arrange::new(hidden, cx)
+            });
+            cx.set_global(Current(view.downgrade()));
+            view
         });
-        let opened = opened.await;
-        cx.update(|cx| match opened {
-            Ok(window) => {
-                let _ = window.update(cx, |_, window, cx| {
-                    window
-                        .spawn(cx, async move |cx| {
-                            /* Compositors fade new windows in. Closing the old
-                            ones right away would make the widgets flicker. A
-                            timer, I know. It works. */
-                            cx.background_executor().timer(HANDOVER).await;
-                            let _ = cx.update(|_, cx| close_windows(cx));
-                        })
-                        .detach();
-                });
-            }
-            Err(error) => {
-                eprintln!("trilith: the desktop can't be arranged: {error:#}");
-                cx.global_mut::<Desk>().arranging = None;
-            }
-        });
+        open_panes(&view, cx).await;
+        if cx.update(|cx| view.read(cx).panes.is_empty()) {
+            cx.update(|cx| view.update(cx, |this, cx| this.leave(cx)));
+            return;
+        }
+        /* Compositors fade new windows in. Closing the old ones right away
+        would make the widgets flicker. A timer, I know. It works. */
+        cx.background_executor().timer(HANDOVER).await;
+        cx.update(close_windows);
     })
     .detach();
+}
+
+fn desk_screens(cx: &App) -> Vec<Screen> {
+    let now = x11::get().and_then(|x11| x11.screens(cx));
+    now.unwrap_or_else(|| cx.global::<Desk>().screens.clone())
+}
+
+/// Gives every screen a window, and closes those of screens that are gone.
+async fn open_panes(view: &Entity<Arrange>, cx: &mut gpui::AsyncApp) {
+    let screens = cx.update(|cx| cx.global::<Desk>().screens.clone());
+    let old = cx.update(|cx| {
+        let panes = view.update(cx, |this, _| std::mem::take(&mut this.panes));
+        let (keep, old): (Vec<_>, Vec<_>) = panes.into_iter().partition(|pane| {
+            let same = |screen: &Screen| {
+                screen.name == pane.screen && (x11::get().is_none() || screen.free == pane.area)
+            };
+            screens.iter().any(same) && pane.window.update(cx, |_, _, _| ()).is_ok()
+        });
+        view.update(cx, |this, _| this.panes = keep);
+        old
+    });
+    for screen in screens {
+        let opened = cx.update(|cx| {
+            let this = view.read(cx);
+            let missing = this.panes.iter().all(|pane| pane.screen != screen.name);
+            (missing && !this.done).then(|| open_pane(view.clone(), &screen, cx))
+        });
+        if let Some(opened) = opened
+            && let Err(error) = opened.await
+        {
+            eprintln!(
+                "trilith: {} can't be arranged: {error:#}",
+                if screen.name.is_empty() {
+                    "the desktop"
+                } else {
+                    &screen.name
+                }
+            );
+        }
+    }
+    cx.update(|cx| close_panes(old, cx));
+}
+
+fn close_panes(panes: Vec<Pane>, cx: &mut App) {
+    for pane in panes {
+        let _ = pane
+            .window
+            .update(cx, |_, window, _| window.remove_window());
+    }
+}
+
+fn open_pane(
+    view: Entity<Arrange>,
+    screen: &Screen,
+    cx: &mut App,
+) -> impl Future<Output = anyhow::Result<WindowHandle<Arrange>>> + use<> {
+    let ((left, top), (width, height)) = (screen.origin(), screen.size());
+    let free = Bounds::new(point(px(left), px(top)), size(px(width), px(height)));
+    let on_x11 = x11::get();
+    let options = WindowOptions {
+        titlebar: None,
+        window_bounds: Some(WindowBounds::Windowed(if on_x11.is_some() {
+            free
+        } else {
+            Bounds::default()
+        })),
+        app_id: Some("dev.megalith.Trilith".into()),
+        window_background: WindowBackgroundAppearance::Transparent,
+        kind: if on_x11.is_some() {
+            WindowKind::PopUp
+        } else {
+            WindowKind::LayerShell(LayerShellOptions {
+                namespace: "dock".into(),
+                layer: if view.read(cx).hidden.is_some() {
+                    Layer::Bottom
+                } else {
+                    Layer::Top
+                },
+                anchor: Anchor::LEFT | Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM,
+                keyboard_interactivity: KeyboardInteractivity::Exclusive,
+                ..Default::default()
+            })
+        },
+        display_id: match on_x11 {
+            Some(_) => None,
+            None => screens::display(&screen.name, cx),
+        },
+        ..Default::default()
+    };
+    let (screen, area) = (screen.name.clone(), screen.free);
+    cx.open_window(options, move |window, cx| {
+        if let Some(x11) = on_x11 {
+            x11.settle(window, Role::Desktop, free);
+        }
+        view.update(cx, |this, cx| {
+            if this.panes.is_empty()
+                && let Some(hidden) = &this.hidden
+            {
+                hidden.begin(window, cx);
+            }
+            this.panes.push(Pane {
+                screen,
+                area,
+                window: window.window_handle(),
+            });
+        });
+        view.read(cx).focus.clone().focus(window, cx);
+        view
+    })
+}
+
+/// For when screens come, go or change while arranging.
+pub fn refresh(cx: &mut App) {
+    let current = cx.try_global::<Current>();
+    let Some(view) = current.and_then(|current| current.0.upgrade()) else {
+        return;
+    };
+    view.update(cx, |this, cx| {
+        if let Some(drag) = this.drag.take() {
+            desk::apply(drag.before, cx);
+        }
+        (this.pressed, this.landing) = (None, None);
+        this.shown.clear();
+        cx.notify();
+    });
+    cx.spawn(async move |cx| open_panes(&view, cx).await)
+        .detach();
 }
 
 fn close_windows(cx: &mut App) {
@@ -280,6 +387,12 @@ fn at(position: Point<Pixels>) -> (f32, f32) {
     (position.x.into(), position.y.into())
 }
 
+/// From a window's coordinates to those the screens share.
+fn shared(position: Point<Pixels>, origin: (f32, f32)) -> (f32, f32) {
+    let (x, y) = at(position);
+    (x + origin.0, y + origin.1)
+}
+
 fn frame(area: &Area) -> [f32; 4] {
     [
         area.left,
@@ -309,7 +422,11 @@ fn ease_all(now: &mut [f32; 4], target: [f32; 4], seconds: f32) -> bool {
 impl Arrange {
     fn new(hidden: Option<Hidden>, cx: &mut Context<Self>) -> Self {
         Self {
-            screen: (0., 0.),
+            panes: Vec::new(),
+            origin: (0., 0.),
+            pointer: (0., 0.),
+            dock: String::new(),
+            width: 0.,
             shelf: Shelf::Widgets,
             offers: Self::widgets_on_offer(),
             first: 0,
@@ -331,7 +448,7 @@ impl Arrange {
 
     fn area(&self, instance: &str, cx: &App) -> Option<Area> {
         let desk = cx.global::<Desk>();
-        Some(desk.area(desk.slot(instance)?, self.screen))
+        desk.placed(desk.slot(instance)?)
     }
 
     fn remember(&self, before: Config, cx: &mut App) {
@@ -365,24 +482,24 @@ impl Arrange {
         }
     }
 
-    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn cancel(&mut self, cx: &mut Context<Self>) {
         self.drag = None;
         if let Some(now) = &cx.global::<Desk>().arranging {
             let before = Config::load().unwrap_or_else(|_| now.before.clone());
             desk::apply(before, cx);
         }
-        self.leave(window, cx);
+        self.leave(cx);
     }
 
-    fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply(&mut self, cx: &mut Context<Self>) {
         self.let_go(cx);
         if let Err(error) = cx.global::<Desk>().config.save() {
             eprintln!("trilith: couldn't save the settings: {error:#}");
         }
-        self.leave(window, cx);
+        self.leave(cx);
     }
 
-    fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn leave(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.done, true) {
             return;
         }
@@ -396,23 +513,25 @@ impl Arrange {
             desk::open_window(&slot, cx);
         }
         cx.notify();
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             cx.background_executor().timer(HANDOVER).await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let panes = this.update(cx, |this, cx| {
                 if let Some(hidden) = this.hidden.take() {
                     cx.background_executor()
                         .spawn(async move { hidden.end() })
                         .detach();
                 }
-                window.remove_window();
+                std::mem::take(&mut this.panes)
             });
-            let app: &mut gpui::AsyncApp = cx;
-            app.update(|cx| cx.global_mut::<Desk>().leaving = false);
+            cx.update(|cx| {
+                close_panes(panes.unwrap_or_default(), cx);
+                cx.global_mut::<Desk>().leaving = false;
+            });
         })
         .detach();
     }
 
-    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
         match key.key.as_str() {
             "escape" => match self.drag.take() {
@@ -422,9 +541,9 @@ impl Arrange {
                     cx.notify();
                 }
                 None if self.shelf != Shelf::Widgets => self.show(Shelf::Widgets, cx),
-                None => self.cancel(window, cx),
+                None => self.cancel(cx),
             },
-            "enter" => self.apply(window, cx),
+            "enter" => self.apply(cx),
             "z" if key.modifiers.control => self.undo(cx),
             "delete" | "backspace" if self.drag.is_none() => {
                 if let Some(instance) = self.hovered.clone().or_else(|| self.selected()) {
@@ -439,15 +558,33 @@ impl Arrange {
 impl Render for Arrange {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let size = window.viewport_size();
-        let screen = (size.width.into(), size.height.into());
-        if self.screen != screen {
-            self.screen = screen;
-            self.first = 0;
-            /* The first size isn't the final one, and widgets would animate
-            from their places in it. */
+        let pane = self
+            .panes
+            .iter()
+            .find(|pane| pane.window == window.window_handle());
+        let name = pane.map(|pane| pane.screen.clone());
+        let screens = &mut cx.global_mut::<Desk>().screens;
+        let has_dock = screens.iter().any(|screen| screen.name == self.dock);
+        if !has_dock && let Some(main) = screens.first() {
+            self.dock.clone_from(&main.name);
+        }
+        let screen = screens
+            .iter_mut()
+            .find(|screen| Some(&screen.name) == name.as_ref());
+        let Some(screen) = screen else {
+            return div();
+        };
+        if screen.fit((size.width.into(), size.height.into())) {
+            // Widgets would animate from their places in the wrong size.
             self.shown.clear();
         }
-        self.load_next(cx);
+        let area = screen.free;
+        self.origin = screen.origin();
+        let is_dock = screen.name == self.dock;
+        if is_dock {
+            self.width = screen.size().0;
+            self.load_next(cx);
+        }
         let colors = Colors::of(window);
         let frames = self.advance(window, cx);
         let guides = self.guides(colors.accent, cx);
@@ -465,6 +602,13 @@ impl Render for Arrange {
         });
         let widgets: Vec<_> = frames
             .into_iter()
+            .filter(|(_, [left, top, width, height], _)| {
+                const EDGE: f32 = 20.;
+                left + width + EDGE > area.left
+                    && left - EDGE < area.right
+                    && top + height + EDGE > area.top
+                    && top - EDGE < area.bottom
+            })
             .filter_map(|frame| self.widget(frame, colors, cx))
             .collect();
         let gone = self.drag.is_some() || self.done;
@@ -475,29 +619,34 @@ impl Render for Arrange {
             HEADER - 8.
         };
         let row_height = PREVIEW.1 + 2. * PADDING + 50. + header;
-        let dock = div()
-            .absolute()
-            .left_0()
-            .right_0()
-            .bottom(px(16. - hidden * (row_height + 12.)))
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(12.))
-            .child(
-                div()
-                    .when(gone, |buttons| buttons.opacity(1. - hidden))
-                    .child(self.buttons(colors, cx)),
-            )
-            .child(div().opacity(1. - hidden).child(self.row(colors, cx)));
+        let dock = is_dock.then(|| {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(16. - hidden * (row_height + 12.)))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .when(gone, |buttons| buttons.opacity(1. - hidden))
+                        .child(self.buttons(colors, cx)),
+                )
+                .child(div().opacity(1. - hidden).child(self.row(colors, cx)))
+        });
         let this = cx.weak_entity();
+        let origin = self.origin;
         let pointer = canvas(
             |_, _, _| (),
             move |_, (), window, _| {
                 let moved = this.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture {
-                        let _ = moved.update(cx, |this, cx| this.moved(at(event.position), cx));
+                        let _ = moved.update(cx, |this, cx| {
+                            this.moved(shared(event.position, origin), cx);
+                        });
                     }
                 });
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
@@ -535,9 +684,15 @@ impl Render for Arrange {
                     }))
             })
             .child(pointer.absolute().size_full())
-            .children(landing)
-            .children(widgets)
-            .children(guides)
-            .child(dock)
+            .child(
+                div()
+                    .absolute()
+                    .left(px(-origin.0))
+                    .top(px(-origin.1))
+                    .children(landing)
+                    .children(widgets)
+                    .children(guides),
+            )
+            .children(dock)
     }
 }

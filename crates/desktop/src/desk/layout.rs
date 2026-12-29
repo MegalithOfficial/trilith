@@ -35,6 +35,19 @@ impl Area {
         }
     }
 
+    pub fn size(&self) -> (f32, f32) {
+        (self.right - self.left, self.bottom - self.top)
+    }
+
+    pub fn shifted(&self, (x, y): (f32, f32)) -> Self {
+        Self {
+            left: self.left + x,
+            top: self.top + y,
+            right: self.right + x,
+            bottom: self.bottom + y,
+        }
+    }
+
     fn is_free(&self, others: &[Self]) -> bool {
         let gap = GAP - 0.5;
         !others.iter().any(|other| {
