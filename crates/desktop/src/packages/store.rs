@@ -54,6 +54,13 @@ pub struct Listing {
     pub entry: Entry,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Release {
+    pub listing: Listing,
+    pub license: String,
+    pub date: String,
+}
+
 #[derive(Deserialize)]
 struct Found {
     items: Vec<Repository>,
@@ -64,6 +71,17 @@ struct Repository {
     full_name: String,
     #[serde(default)]
     stargazers_count: u64,
+    license: Option<License>,
+}
+
+#[derive(Deserialize)]
+struct License {
+    spdx_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Published {
+    published_at: String,
 }
 
 fn get(url: &str, most: u64) -> Result<Vec<u8>> {
@@ -178,13 +196,50 @@ pub fn search() -> Result<Vec<Listing>> {
     Ok(listings)
 }
 
+/// The latest release of an installed widget. Blocks.
+pub fn release(repository: &str, id: &str) -> Result<Release> {
+    ensure!(is_repository(repository), "it isn't from a repository");
+    let index = get(&asset(repository, "trilith.toml"), 1 << 20)?;
+    let entry = read_index(std::str::from_utf8(&index)?)?
+        .into_iter()
+        .find(|entry| entry.kind == Kind::Widget && entry.id == id)
+        .context("it isn't in the latest release any more")?;
+    // GitHub limits how often these can be asked, and updates work without them.
+    let about = ask(&format!("/repos/{repository}"), 1 << 20).ok();
+    let about: Option<Repository> = about.and_then(|text| serde_json::from_slice(&text).ok());
+    let latest = ask(&format!("/repos/{repository}/releases/latest"), 1 << 20).ok();
+    let latest: Option<Published> = latest.and_then(|text| serde_json::from_slice(&text).ok());
+    let (stars, license) = about.map_or((0, None), |about| {
+        (
+            about.stargazers_count,
+            about.license.and_then(|license| license.spdx_id),
+        )
+    });
+    let mut license = license.filter(|id| id != "NOASSERTION").unwrap_or_default();
+    shorten(&mut license, 40);
+    let date = latest.and_then(|latest| Some(latest.published_at.split_once('T')?.0.to_owned()));
+    Ok(Release {
+        listing: Listing {
+            repository: repository.into(),
+            stars,
+            entry,
+        },
+        license,
+        date: date.unwrap_or_default(),
+    })
+}
+
+pub fn page(repository: &str) -> String {
+    format!("https://github.com/{repository}")
+}
+
 impl Listing {
     pub fn owner(&self) -> &str {
         self.repository.split('/').next().unwrap_or_default()
     }
 
     pub fn page(&self) -> String {
-        format!("https://github.com/{}", self.repository)
+        page(&self.repository)
     }
 
     pub fn origin(&self) -> Origin {

@@ -286,6 +286,7 @@ impl Shell {
         let size = desk::size_of(&slot, item.map(|item| &*item.manifest));
         let about: SharedString = match (&page, look) {
             _ if problem => "Stopped".into(),
+            (Page::Stored(id), _) if self.update_for(id).is_some() => "Update available".into(),
             (Page::Stored(id), _) => {
                 let placed = desk.config.widgets.iter();
                 match placed.filter(|slot| slot.id == *id).count() {

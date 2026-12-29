@@ -8,7 +8,7 @@ const CORNER: f32 = 14.;
 const SLOW: f32 = 0.2;
 const LOOK: (f32, f32) = (100., 84.);
 
-fn fact(name: &'static str, value: String, colors: Colors) -> Div {
+pub(super) fn fact(name: &'static str, value: String, colors: Colors) -> Div {
     div()
         .flex()
         .justify_between()
@@ -20,7 +20,7 @@ fn fact(name: &'static str, value: String, colors: Colors) -> Div {
         .child(div().min_w_0().truncate().child(value))
 }
 
-fn heading(text: &'static str) -> Div {
+pub(super) fn heading(text: &'static str) -> Div {
     div()
         .text_size(px(17.))
         .font_weight(FontWeight::SEMIBOLD)
@@ -248,6 +248,7 @@ impl Shell {
                     .pb(px(24.))
                     .child(content),
             )
+            .children(self.question(colors, cx))
             .children(corners(colors))
             .into_any_element()
     }
@@ -264,6 +265,10 @@ impl Shell {
             self.button("remove", "Remove from desktop", colors.hover, colors.ink)
                 .on_click(cx.listener(|shell, _, _, cx| shell.remove(cx)))
         });
+        let update = self
+            .update_for(&manifest.id)
+            .filter(|_| self.tab == Tab::Installed)
+            .map(|release| self.get_button("update", &release.listing, colors, cx));
         let add = self
             .button("add", "Add to desktop", colors.accent, colors.on_accent)
             .on_click(cx.listener(|shell, _, _, cx| shell.add(cx)));
@@ -327,7 +332,14 @@ impl Shell {
                                     .child(manifest.about.clone()),
                             ),
                     )
-                    .child(div().flex().gap(px(8.)).children(remove).child(add)),
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .children(remove)
+                            .children(update)
+                            .child(add),
+                    ),
             )
             .children(self.trouble(colors, cx))
             .child(
@@ -342,9 +354,16 @@ impl Shell {
     }
 
     fn about(&self, manifest: &Manifest, colors: Colors, cx: &mut Context<Self>) -> Div {
+        let origin = self
+            .item(&manifest.id)
+            .and_then(|item| item.origin.as_ref());
+        let repository = origin
+            .filter(|_| self.tab == Tab::Installed)
+            .map(|origin| self.repository(&manifest.id, origin, colors, cx));
         div()
             .max_w(px(760.))
             .children(paragraphs(&manifest.description).map(|text| div().mb(px(12.)).child(text)))
+            .children(repository)
             .child(self.facts(manifest, colors, cx))
             .child(self.uninstaller(manifest, colors, cx))
     }
@@ -636,7 +655,8 @@ impl Shell {
             (
                 "Published in",
                 self.item(&manifest.id)
-                    .and_then(|item| item.repository.clone()),
+                    .filter(|_| self.tab == Tab::Desktop)
+                    .and_then(|item| Some(item.origin.as_ref()?.repository.clone())),
             ),
             ("Version", Some(manifest.version.clone())),
             ("Memory", running.map(|tile| memory(tile.widget.memory()))),

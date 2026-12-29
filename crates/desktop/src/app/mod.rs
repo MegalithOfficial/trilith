@@ -6,6 +6,7 @@ mod frame;
 mod icons;
 mod list;
 mod previews;
+mod remote;
 mod settings;
 
 use crate::packages::update::{self, Version};
@@ -18,7 +19,7 @@ use crate::{
     },
     packages::{
         self,
-        bundle::{self, Kind},
+        bundle::{self, Kind, Origin},
     },
     startup,
     tile::Mark,
@@ -36,15 +37,17 @@ use gpui::{
 };
 use icons::Icons;
 use previews::Previews;
+use remote::Remote;
 use settings::{Field, Typing};
-use std::{path::Path, rc::Rc, sync::Arc, time::Duration};
+use std::{collections::HashMap, path::Path, rc::Rc, sync::Arc, time::Duration};
 use trilith_runtime::{Manifest, Setting};
 
 const PICTURE: u32 = 1600;
 
 struct Item {
     manifest: Arc<Manifest>,
-    repository: Option<String>,
+    /// Where it was downloaded from, if it was.
+    origin: Option<Origin>,
     looks: Vec<Look>,
 }
 
@@ -100,6 +103,7 @@ pub struct Shell {
     flipped: Option<String>,
     /// The one under the pointer in the list.
     pointed: Option<String>,
+    remotes: HashMap<String, Remote>,
     uninstalling: bool,
     problem: Option<SharedString>,
     newer: Option<Version>,
@@ -280,6 +284,7 @@ impl Shell {
             typing: None,
             flipped: None,
             pointed: None,
+            remotes: HashMap::new(),
             uninstalling: false,
             problem: None,
             newer: None,
@@ -303,9 +308,8 @@ impl Shell {
             .into_iter()
             .map(|manifest| Item {
                 looks: looks::looks(&manifest, cx),
-                repository: bundle::origin(&bundle::find(Kind::Widget, &manifest.id, None))
-                    .map(|origin| origin.repository)
-                    .filter(|repository| !repository.is_empty()),
+                origin: bundle::origin(&bundle::find(Kind::Widget, &manifest.id, None))
+                    .filter(|origin| !origin.repository.is_empty()),
                 manifest: Arc::new(manifest),
             })
             .collect();
@@ -562,7 +566,7 @@ impl Shell {
             "down" => 1,
             "up" => -1,
             "escape" => {
-                if self.tab == Tab::Discover {
+                if self.tab == Tab::Discover || self.discover.is_asking() {
                     self.leave_listing();
                 }
                 self.uninstalling = false;
@@ -596,6 +600,7 @@ impl Render for Shell {
             _ => (None, None),
         };
         mark(chosen, pointed, cx);
+        self.check_quietly(cx);
         if self.tab.has_widgets() {
             self.previews.begin();
         }

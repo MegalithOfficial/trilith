@@ -61,6 +61,10 @@ impl Discover {
     pub fn is_open(&self) -> bool {
         self.open.is_some()
     }
+
+    pub fn is_asking(&self) -> bool {
+        self.step.is_some()
+    }
 }
 
 fn key(listing: &Listing) -> String {
@@ -68,7 +72,7 @@ fn key(listing: &Listing) -> String {
     format!("{} {:?} {}", listing.repository, entry.kind, entry.file)
 }
 
-fn sentence(text: String) -> String {
+pub(super) fn sentence(text: String) -> String {
     let mut letters = text.chars();
     let first = letters.next().into_iter().flat_map(char::to_uppercase);
     first.chain(letters).collect()
@@ -722,7 +726,7 @@ impl Shell {
             .into_any_element()
     }
 
-    fn get_button(
+    pub(super) fn get_button(
         &self,
         place: &str,
         listing: &Listing,
@@ -758,7 +762,7 @@ impl Shell {
             .into_any_element()
     }
 
-    fn question(&self, colors: Colors, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn question(&self, colors: Colors, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (listing, step) = self.discover.step.as_ref()?;
         let (title, content, buttons) = match step {
             Step::Fetching | Step::Installing => return None,
@@ -785,8 +789,12 @@ impl Shell {
                     return None;
                 };
                 let (listing_, bundle_) = (listing.clone(), bundle.clone());
+                let verb = match presence(listing) {
+                    Presence::Older => "Update",
+                    _ => "Install",
+                };
                 let yes = self
-                    .button("install", "Install", colors.accent, colors.on_accent)
+                    .button("install", verb, colors.accent, colors.on_accent)
                     .on_click(cx.listener(move |shell, _, _, cx| {
                         shell.install(listing_.clone(), bundle_.clone(), cx);
                     }));
@@ -798,7 +806,7 @@ impl Shell {
                         listing.repository
                     )));
                 (
-                    format!("Install {}?", bundle.name()),
+                    format!("{verb} {}?", bundle.name()),
                     content,
                     vec![yes, self.close("Cancel", colors, cx)],
                 )
