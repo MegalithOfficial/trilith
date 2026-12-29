@@ -3,22 +3,50 @@ use crate::{
     manifest::Permissions,
 };
 use anyhow::{Context, Result, bail, ensure};
-use std::{collections::BTreeMap, process::Command, sync::LazyLock, time::Duration};
+use std::{
+    collections::BTreeMap, net::SocketAddr, process::Command, sync::LazyLock, time::Duration,
+};
+use ureq::{
+    config::Config,
+    http::Uri,
+    unversioned::{
+        resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver},
+        transport::{DefaultConnector, NextTimeout},
+    },
+};
 use url::Url;
 
 const LARGEST_RESPONSE: u64 = 8 << 20;
 const MOST_REDIRECTS: usize = 5;
 
 static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
-    ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(20)))
         // Followed by hand, to check the host of every redirect.
         .max_redirects(0)
         .http_status_as_error(false)
         .user_agent("trilith")
-        .build()
-        .into()
+        .build();
+    ureq::Agent::with_parts(config, DefaultConnector::default(), Ipv4First::default())
 });
+
+/// Addresses are tried one after another, and where IPv6 only half works each
+/// of them takes seconds to fail.
+#[derive(Debug, Default)]
+struct Ipv4First(DefaultResolver);
+
+impl Resolver for Ipv4First {
+    fn resolve(
+        &self,
+        uri: &Uri,
+        config: &Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let mut addresses = self.0.resolve(uri, config, timeout)?;
+        addresses.sort_by_key(SocketAddr::is_ipv6);
+        Ok(addresses)
+    }
+}
 
 /// It is only sent to its own hosts, whatever a widget asks for.
 #[derive(Clone, Debug)]
