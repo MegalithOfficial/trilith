@@ -161,6 +161,15 @@ pub mod media {
     pub fn now_playing() -> Source<Option<Track>> {
         source!(bindings::Source::Media, Media)
     }
+
+    /// The main colours of a cover, such as `"#1b4a34"`, the most striking
+    /// first. For the facts a design gets, as widgets have no colours.
+    pub fn colors(cover: u64) -> Vec<String> {
+        bindings::trilith::widget::host::colors(cover)
+            .into_iter()
+            .map(|color| format!("#{color:06x}"))
+            .collect()
+    }
 }
 
 pub mod storage {

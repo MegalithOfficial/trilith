@@ -147,6 +147,10 @@ impl host::Host for Host {
         })())
     }
 
+    fn colors(&mut self, picture: u64) -> wasmtime::Result<Vec<u32>> {
+        Ok(self.sources.pictures.colors(picture))
+    }
+
     fn keep(&mut self, name: String, value: Vec<u8>) -> wasmtime::Result<Result<(), String>> {
         let owner = Owner {
             widget: &self.manifest.id,

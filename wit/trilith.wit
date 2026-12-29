@@ -424,6 +424,7 @@ interface data {
 
 /// What a widget can do, besides showing itself.
 interface host {
+  use view.{picture};
   use data.{request, response, setting};
 
   enum level { debug, info, warn, error }
@@ -442,6 +443,8 @@ interface host {
   copy: func(text: string);
   notify: func(title: string, body: string) -> result<_, string>;
   media: func(control: control) -> result<_, string>;
+  /// The main colours of a picture as 0xRRGGBB, the most striking first.
+  colors: func(picture: picture) -> list<u32>;
 
   /// Saves bytes for next time. Sources of the same name get the new value.
   keep: func(name: string, value: list<u8>) -> result<_, string>;

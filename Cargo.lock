@@ -6218,6 +6218,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "futures",
+ "image",
  "libc",
  "nvml-wrapper",
  "serde",
