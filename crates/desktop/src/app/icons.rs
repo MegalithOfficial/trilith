@@ -17,8 +17,7 @@ fn constant(name: &str) -> String {
 }
 
 fn find(wanted: &str) -> Vec<&'static str> {
-    // Lowercasing a Turkish `I` or `İ` doesn't give a plain `i`.
-    let wanted = wanted.replace('ı', "i").to_lowercase().replace('_', "-");
+    let wanted = wanted.to_lowercase().replace('_', "-");
     let words: Vec<_> = wanted.split_whitespace().collect();
     let rank = |name: &str, tags: &str| {
         let all = |has: &dyn Fn(&str) -> bool| words.iter().all(|word| has(word));
@@ -207,7 +206,6 @@ mod tests {
     fn icons_are_found_by_what_they_show() {
         assert_eq!(find("cloud rain")[0], "cloud-rain");
         assert_eq!(find("CLOUD_RAIN")[0], "cloud-rain");
-        assert_eq!(find("raın")[0], "cloud-rain");
         assert!(find("stormy").contains(&"cloud-lightning"));
         assert_eq!(find("").len(), trilith_icons::NAMES.len());
         assert_eq!(constant("cloud-rain"), "Icon::CLOUD_RAIN");
