@@ -226,8 +226,10 @@ impl Stage {
         this.update(cx, |stage, _| stage.nap = nap);
         let files = this.read(cx).files.clone();
         let mut tile = div().relative().size_full();
+        // An element for each layer would take longer to lay out than to paint.
+        let mut sheets: Vec<(f32, Vec<_>)> = Vec::new();
         for (index, (layer, place)) in scene.layers.iter().zip(&placed).enumerate() {
-            if place.opacity < 0.002 {
+            if place.opacity < 0.002 || matches!(layer.content, Content::Group) {
                 continue;
             }
             let prepared = this.update(cx, |stage, cx| stage.prepare(layer, picture, window, cx));
@@ -235,36 +237,44 @@ impl Stage {
                 Content::Text(text) => Some(glow.read(&text.content)),
                 _ => None,
             };
-            let (scene, place, files) = (scene.clone(), *place, files.clone());
-            tile = tile.child(
-                div().absolute().inset_0().opacity(place.opacity).child(
-                    canvas(
-                        |_, _, _| (),
-                        move |bounds, (), window, _| {
-                            let mut place = place;
-                            place.x += f32::from(bounds.origin.x);
-                            place.y += f32::from(bounds.origin.y);
-                            if let Some((clip, _)) = &mut place.round {
-                                clip.origin += bounds.origin;
+            let ready = (index, *place, prepared, lit);
+            match sheets.last_mut() {
+                Some((opacity, sheet)) if *opacity == place.opacity => sheet.push(ready),
+                _ => sheets.push((place.opacity, vec![ready])),
+            }
+        }
+        for (opacity, sheet) in sheets {
+            let (scene, files) = (scene.clone(), files.clone());
+            let painted = canvas(
+                |_, _, _| (),
+                move |bounds, (), window, _| {
+                    for (index, mut place, prepared, lit) in sheet {
+                        place.x += f32::from(bounds.origin.x);
+                        place.y += f32::from(bounds.origin.y);
+                        if let Some((clip, _)) = &mut place.round {
+                            clip.origin += bounds.origin;
+                        }
+                        let clip = place.clip.map(|clip| gpui::ContentMask {
+                            bounds: Bounds::new(clip.origin + bounds.origin, clip.size),
+                        });
+                        window.with_content_mask(clip, |window| {
+                            if window.content_mask().bounds.is_empty() {
+                                return;
                             }
-                            let clip = place.clip.map(|clip| gpui::ContentMask {
-                                bounds: Bounds::new(clip.origin + bounds.origin, clip.size),
-                            });
-                            window.with_content_mask(clip, |window| {
-                                paint(
-                                    &scene.layers[index],
-                                    &place,
-                                    &prepared,
-                                    lit.as_ref(),
-                                    &files,
-                                    window,
-                                );
-                            });
-                        },
-                    )
-                    .size_full(),
-                ),
+                            paint(
+                                &scene.layers[index],
+                                &place,
+                                &prepared,
+                                lit.as_ref(),
+                                &files,
+                                window,
+                            );
+                        });
+                    }
+                },
             );
+            let sheet = div().absolute().inset_0().opacity(opacity);
+            tile = tile.child(sheet.child(painted.size_full()));
         }
         /* Hit areas go on top of all drawing. They keep the order of the
         layers, so the front one gets the click. */
