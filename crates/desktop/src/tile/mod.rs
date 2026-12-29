@@ -27,6 +27,13 @@ use trilith_runtime::{
     view::{Part, Role, Tone},
 };
 
+/// How a widget stands out on the desktop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mark {
+    Chosen,
+    Pointed,
+}
+
 pub struct Tile {
     /// None in `trilith dev`.
     pub instance: Option<String>,
@@ -44,6 +51,7 @@ pub struct Tile {
     moves: bool,
     glow: Rc<Glow>,
     _watching: Task<()>,
+    mark: Option<Mark>,
 }
 
 impl Tile {
@@ -71,6 +79,14 @@ impl Tile {
             replays: 0,
             moves: false,
             glow: Rc::default(),
+            mark: None,
+        }
+    }
+
+    pub fn mark(&mut self, mark: Option<Mark>, cx: &mut Context<Self>) {
+        if self.mark != mark {
+            self.mark = mark;
+            cx.notify();
         }
     }
 
@@ -172,11 +188,32 @@ impl Render for Tile {
                 menu::open(&instance, event.position, window, cx);
             })
             .child(content)
+            .children(self.mark.map(|mark| self.ring(mark, window)))
             .into_any_element()
     }
 }
 
 impl Tile {
+    /// Drawn on the inside, because the window ends where the tile does.
+    fn ring(&self, mark: Mark, window: &Window) -> gpui::Div {
+        let accent = crate::ui::Colors::of(window).accent;
+        let radius = match &self.state {
+            State::Drawn(scene) => scene.blur.unwrap_or(24.),
+            _ => self.style.tile.radius,
+        };
+        let line = |inset: f32, width: f32| {
+            div()
+                .absolute()
+                .inset(px(inset))
+                .rounded(px((radius - inset).max(0.)))
+                .border(px(width))
+        };
+        line(0., 4.)
+            .border_color(accent)
+            .when(mark == Mark::Pointed, |ring| ring.bg(accent.opacity(0.3)))
+            .child(line(0., 1.5).border_color(gpui::white()))
+    }
+
     fn content(&mut self, alone: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let tree = match self.state.clone() {
             State::Loading => return div().into_any_element(),

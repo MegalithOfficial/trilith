@@ -1,4 +1,4 @@
-use super::{Shell, Tab};
+use super::Shell;
 use crate::{
     config::Slot,
     desk::{
@@ -114,7 +114,7 @@ impl Previews {
                 Ok(tile) => {
                     entry.problem = None;
                     cx.observe(&tile, |shell, _, cx| {
-                        if shell.tab == Tab::Installed {
+                        if shell.tab.has_widgets() {
                             cx.notify();
                         }
                     })

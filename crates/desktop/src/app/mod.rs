@@ -6,6 +6,7 @@ mod frame;
 mod icons;
 mod list;
 mod previews;
+mod settings;
 
 use crate::packages::update::{self, Version};
 use crate::{
@@ -20,6 +21,7 @@ use crate::{
         bundle::{self, Kind},
     },
     startup,
+    tile::Mark,
     ui::{self, Colors, input::TextInput},
 };
 use anyhow::Context as _;
@@ -34,7 +36,8 @@ use gpui::{
 };
 use icons::Icons;
 use previews::Previews;
-use std::{collections::BTreeSet, path::Path, rc::Rc, sync::Arc, time::Duration};
+use settings::{Field, Typing};
+use std::{path::Path, rc::Rc, sync::Arc, time::Duration};
 use trilith_runtime::{Manifest, Setting};
 
 const PICTURE: u32 = 1600;
@@ -53,15 +56,34 @@ enum Page {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Tab {
+    Desktop,
     Installed,
     Discover,
     Develop,
+}
+
+impl Tab {
+    fn has_widgets(self) -> bool {
+        matches!(self, Self::Desktop | Self::Installed)
+    }
+}
+
+/// A part of the page of a widget.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Part {
+    Look,
+    Settings,
+    About,
 }
 
 pub struct Shell {
     items: Vec<Item>,
     page: Option<Page>,
     tab: Tab,
+    /// Which of the two tabs with widgets was open last.
+    shelf: Tab,
+    /// The page of the other one, with its draft and what that is based on.
+    aside: (Option<Page>, Option<Slot>, Option<Slot>),
     discover: Discover,
     develop: Develop,
     editor: Option<Entity<Editor>>,
@@ -72,9 +94,12 @@ pub struct Shell {
     filter: Entity<TextInput>,
     previews: Previews,
     picture: Option<Arc<RenderImage>>,
-    fields: Vec<(String, SharedString, SharedString, Entity<TextInput>)>,
+    part: Part,
+    fields: Vec<Field>,
+    typing: Option<Typing>,
     flipped: Option<String>,
-    applying: Option<BTreeSet<String>>,
+    /// The one under the pointer in the list.
+    pointed: Option<String>,
     uninstalling: bool,
     problem: Option<SharedString>,
     newer: Option<Version>,
@@ -85,13 +110,15 @@ pub struct Shell {
     _following: [Subscription; 3],
 }
 
+/// Opens the settings of a widget if one is given.
 pub fn open(instance: Option<&str>, cx: &mut App) {
     let page = instance.map(|instance| Page::Placed(instance.into()));
     if let Some(window) = cx.global::<Desk>().app {
         let shown = window.update(cx, |shell, window, cx| {
             if let Some(page) = page.clone() {
-                shell.tab = Tab::Installed;
+                shell.go(Tab::Desktop, cx);
                 shell.turn_to(page, cx);
+                shell.show(Part::Settings, cx);
             }
             window.activate_window();
         });
@@ -146,6 +173,25 @@ fn for_screen(picture: image::DynamicImage) -> RenderImage {
     RenderImage::new(vec![image::Frame::new(picture)])
 }
 
+/// Shows on the desktop which widgets are meant.
+fn mark(chosen: Option<&str>, pointed: Option<&str>, cx: &mut App) {
+    let open = cx.global::<Desk>().open.iter();
+    let marks: Vec<_> = open
+        .map(|(name, open)| {
+            let name = Some(name.as_str());
+            let mark = if name == pointed {
+                Some(Mark::Pointed)
+            } else {
+                (name == chosen).then_some(Mark::Chosen)
+            };
+            (open.tile.clone(), mark)
+        })
+        .collect();
+    for (tile, mark) in marks {
+        tile.update(cx, |tile, cx| tile.mark(mark, cx));
+    }
+}
+
 impl Shell {
     fn new(page: Option<Page>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let reading = cx.background_executor().spawn(async {
@@ -166,7 +212,7 @@ impl Shell {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let update = this.update(cx, |shell, cx| {
-                    if shell.tab == Tab::Installed {
+                    if shell.tab.has_widgets() {
                         cx.notify();
                     }
                 });
@@ -202,14 +248,23 @@ impl Shell {
                 if window.is_window_active() {
                     shell.reload(cx);
                 }
+                cx.notify();
             }),
         ];
+        cx.on_release(|_, cx| mark(None, None, cx)).detach();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        let shelf = if cx.global::<Desk>().config.widgets.is_empty() {
+            Tab::Installed
+        } else {
+            Tab::Desktop
+        };
         let mut shell = Self {
             items: Vec::new(),
             page: None,
-            tab: Tab::Installed,
+            tab: shelf,
+            shelf,
+            aside: (None, None, None),
             discover: Discover::default(),
             develop: Develop::default(),
             editor: None,
@@ -220,9 +275,11 @@ impl Shell {
             filter,
             previews: Previews::default(),
             picture: None,
+            part: Part::Look,
             fields: Vec::new(),
+            typing: None,
             flipped: None,
-            applying: None,
+            pointed: None,
             uninstalling: false,
             problem: None,
             newer: None,
@@ -235,6 +292,7 @@ impl Shell {
         shell.reload(cx);
         if let Some(page) = page {
             shell.turn_to(page, cx);
+            shell.show(Part::Settings, cx);
         }
         shell
     }
@@ -255,16 +313,13 @@ impl Shell {
     }
 
     fn pages(&self, cx: &App) -> Vec<Page> {
-        let placed = &cx.global::<Desk>().config.widgets;
-        let others = self.items.iter().map(|item| &item.manifest.id);
+        if self.shelf == Tab::Installed {
+            let ids = self.items.iter().map(|item| item.manifest.id.clone());
+            return ids.map(Page::Stored).collect();
+        }
+        let placed = cx.global::<Desk>().config.widgets.iter();
         placed
-            .iter()
             .map(|slot| Page::Placed(slot.instance.clone()))
-            .chain(
-                others
-                    .filter(|id| !placed.iter().any(|slot| slot.id == **id))
-                    .map(|id| Page::Stored(id.clone())),
-            )
             .collect()
     }
 
@@ -281,7 +336,8 @@ impl Shell {
             self.follow(cx);
             return;
         }
-        let id = self.draft.as_ref().map(|slot| slot.id.clone());
+        let slot = self.draft.as_ref().or(self.aside.1.as_ref());
+        let id = slot.map(|slot| slot.id.clone());
         let same = pages.iter().find(|page| match page {
             Page::Placed(name) => {
                 let slot = cx.global::<Desk>().slot(name);
@@ -320,24 +376,44 @@ impl Shell {
         self.base = now;
     }
 
+    fn show(&mut self, part: Part, cx: &mut Context<Self>) {
+        self.part = part;
+        self.uninstalling = false;
+        self.scroll.set_offset(Default::default());
+        cx.notify();
+    }
+
     fn turn_to(&mut self, page: Page, cx: &mut Context<Self>) {
         if self.page.as_ref() == Some(&page) {
             return;
         }
         self.draft = match &page {
             Page::Placed(name) => cx.global::<Desk>().slot(name).cloned(),
-            Page::Stored(id) => {
-                let before = self.draft.take().filter(|draft| draft.id == *id);
-                Some(before.unwrap_or_else(|| Slot::new(id, (0, 0))))
-            }
+            Page::Stored(id) => Some(Slot::new(id, (0, 0))),
         };
         self.base = match &page {
             Page::Placed(_) => self.draft.clone(),
             Page::Stored(_) => None,
         };
         self.page = Some(page);
+        self.start_page(cx);
+    }
+
+    fn go(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        if tab.has_widgets() && self.shelf != tab {
+            self.shelf = tab;
+            let now = (self.page.take(), self.draft.take(), self.base.take());
+            (self.page, self.draft, self.base) = std::mem::replace(&mut self.aside, now);
+            self.start_page(cx);
+            self.check_page(cx);
+        }
+        cx.notify();
+    }
+
+    fn start_page(&mut self, cx: &mut Context<Self>) {
         self.flipped = None;
-        self.applying = None;
+        self.typing = None;
         self.uninstalling = false;
         self.problem = None;
         self.scroll.set_offset(Default::default());
@@ -362,48 +438,46 @@ impl Shell {
             })
     }
 
-    fn alike(&self, cx: &App) -> Vec<Slot> {
-        let id = self.slot().map(|slot| slot.id.as_str());
-        let slots = cx.global::<Desk>().config.widgets.iter();
-        slots
-            .filter(|slot| Some(slot.id.as_str()) == id)
-            .cloned()
-            .collect()
-    }
-
-    fn apply(&mut self, names: &BTreeSet<String>, cx: &mut Context<Self>) {
-        let Some(draft) = self.draft.clone() else {
+    fn apply(&mut self, cx: &mut Context<Self>) {
+        let (Some(Page::Placed(name)), Some(draft)) = (&self.page, self.draft.clone()) else {
             return;
         };
-        if cx.global::<Desk>().arranging.is_some() {
+        let item = self.item(&draft.id);
+        let wanted = desk::size_of(&draft, item.map(|item| &*item.manifest));
+        if cx.global::<Desk>().arranging.is_some() || desk::room(name, &[wanted], cx).is_none() {
             return;
         }
-        let Some(item) = self.item(&draft.id) else {
-            return;
-        };
-        let wanted = desk::size_of(&draft, Some(&item.manifest));
-        let look = item.looks.iter().find(|look| look.is_on(&draft));
-        let sizes = look.map_or(item.manifest.sizes.clone(), |look| look.sizes.clone());
-        for name in names {
-            let size = desk::room(name, &[wanted], cx).or_else(|| desk::room(name, &sizes, cx));
-            let Some(size) = size else {
-                continue;
-            };
-            desk::edit_slot(name, cx, |slot| {
-                slot.design.clone_from(&draft.design);
-                slot.style.clone_from(&draft.style);
-                slot.settings.clone_from(&draft.settings);
-                slot.size = Some(size.to_string());
-            });
-        }
-        self.applying = None;
+        desk::edit_slot(name, cx, |slot| {
+            slot.design = draft.design;
+            slot.style = draft.style;
+            slot.settings = draft.settings;
+            slot.size = Some(wanted.to_string());
+        });
         self.follow(cx);
         cx.notify();
     }
 
+    fn wear_everywhere(&mut self, style: String, cx: &mut Context<Self>) {
+        if cx.global::<Desk>().arranging.is_some() {
+            return;
+        }
+        // Other changes here stay unapplied.
+        for slot in [&mut self.draft, &mut self.base].into_iter().flatten() {
+            slot.style = None;
+        }
+        desk::edit(cx, |config| {
+            for slot in &mut config.widgets {
+                slot.style = None;
+            }
+            config.style = style;
+        });
+        self.reload(cx);
+    }
+
     fn reset(&mut self, cx: &mut Context<Self>) {
         self.draft = self.base.clone();
-        self.applying = None;
+        self.flipped = None;
+        self.typing = None;
         cx.notify();
     }
 
@@ -416,54 +490,6 @@ impl Shell {
             change(draft);
         }
         cx.notify();
-    }
-
-    fn make_fields(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> Vec<(String, SharedString, SharedString, Entity<TextInput>)> {
-        let item = self.slot().and_then(|slot| self.item(&slot.id));
-        let Some(manifest) = item.map(|item| item.manifest.clone()) else {
-            return Vec::new();
-        };
-        let settings = manifest.settings.iter();
-        let typed = settings.filter(|(_, setting)| {
-            setting.choices.is_empty()
-                && !matches!(Setting::from(&setting.default), Setting::Toggle(_))
-        });
-        typed
-            .map(|(name, setting)| {
-                let input = cx.new(TextInput::new);
-                let (this, name_) = (cx.weak_entity(), name.clone());
-                input.update(cx, |input, _| {
-                    input.on_submit = Some(Rc::new(move |text, cx| {
-                        let _ = this.update(cx, |shell, cx| shell.submit(&name_, text, cx));
-                    }));
-                });
-                (
-                    name.clone(),
-                    setting.label.clone().into(),
-                    setting.note.clone().into(),
-                    input,
-                )
-            })
-            .collect()
-    }
-
-    fn submit(&mut self, name: &str, text: String, cx: &mut Context<Self>) {
-        let now = self.slot().and_then(|slot| {
-            let item = self.item(&slot.id)?;
-            looks::setting(&item.manifest, slot, name)
-        });
-        if let Some(value) = now.and_then(|now| looks::typed(&now, text)) {
-            self.set(name, value, cx);
-        }
-    }
-
-    fn set(&mut self, name: &str, value: Value, cx: &mut Context<Self>) {
-        self.change(cx, |slot| {
-            slot.settings.insert(name.into(), value);
-        });
     }
 
     fn add(&mut self, cx: &mut Context<Self>) {
@@ -540,13 +566,12 @@ impl Shell {
                     self.leave_listing();
                 }
                 self.uninstalling = false;
-                self.applying = None;
                 cx.notify();
                 return;
             }
             _ => return,
         };
-        if self.tab != Tab::Installed {
+        if !self.tab.has_widgets() {
             return;
         }
         let pages = self.pages(cx);
@@ -563,24 +588,20 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::of(window);
-        for (name, _, _, input) in &self.fields {
-            let now = self.slot().and_then(|slot| {
-                let item = self.item(&slot.id)?;
-                looks::setting(&item.manifest, slot, name)
-            });
-            let now = match now {
-                Some(Setting::Text(text)) => text,
-                Some(Setting::Number(number)) => number.to_string(),
-                _ => String::new(),
-            };
-            input.update(cx, |input, _| input.placeholder = now.into());
-        }
-        if self.tab == Tab::Installed {
+        self.fill_fields(window, cx);
+        let (chosen, pointed) = match &self.page {
+            Some(Page::Placed(name)) if self.tab == Tab::Desktop && window.is_window_active() => {
+                (Some(name.as_str()), self.pointed.as_deref())
+            }
+            _ => (None, None),
+        };
+        mark(chosen, pointed, cx);
+        if self.tab.has_widgets() {
             self.previews.begin();
         }
         let main = div().flex_1().min_h_0().flex();
         let main = match self.tab {
-            Tab::Installed => main
+            Tab::Desktop | Tab::Installed => main
                 .child(self.list(colors, cx))
                 .child(self.details(colors, window, cx)),
             Tab::Discover => main.child(self.storefront(colors, window, cx)),
@@ -596,7 +617,7 @@ impl Render for Shell {
                 },
             }),
         };
-        if self.tab == Tab::Installed && self.previews.end(cx) {
+        if self.tab.has_widgets() && self.previews.end(cx) {
             window.request_animation_frame();
         }
         let content = div()

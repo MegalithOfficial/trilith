@@ -26,8 +26,7 @@ const PADDING: f32 = 6.;
 #[derive(Clone, Debug, PartialEq)]
 enum Act {
     Design(String),
-    Style(String),
-    Everywhere(String),
+    NoDesign,
     Toggle(String, bool),
     More,
     Arrange,
@@ -155,7 +154,8 @@ impl Menu {
             return menu;
         };
         for (name, setting) in &manifest.settings {
-            if matches!(Setting::from(&setting.default), Setting::Toggle(_)) {
+            let is_toggle = matches!(Setting::from(&setting.default), Setting::Toggle(_));
+            if is_toggle || !setting.choices.is_empty() {
                 continue;
             }
             let input = cx.new(TextInput::new);
@@ -199,37 +199,23 @@ impl Menu {
         let mut rows = Vec::new();
         if let Some(manifest) = desk.manifest(&self.instance) {
             let designs = packages::designs(&manifest);
-            let design = designs
-                .iter()
-                .find(|design| Some(&design.id) == slot.design.as_ref());
             if !designs.is_empty() {
                 rows.push(Row::Heading("Designs".into()));
             }
             for other in &designs {
                 let on = Some(&other.id) == slot.design.as_ref();
                 let name = other.name.clone().into();
-                rows.push(match desk::room(&self.instance, &other.sizes, cx) {
-                    Some(_) => Row::Choice(name, on, Act::Design(other.id.clone())),
+                let (sizes, act) = match on {
+                    true => (&manifest.sizes, Act::NoDesign),
+                    false => (&other.sizes, Act::Design(other.id.clone())),
+                };
+                rows.push(match desk::room(&self.instance, sizes, cx) {
+                    Some(_) => Row::Choice(name, on, act),
+                    None if on => Row::Choice(name, on, Act::Design(other.id.clone())),
                     None => Row::TooLarge(name),
                 });
             }
-            rows.push(Row::Heading("Styles".into()));
-            let style = slot.style.as_ref().unwrap_or(&desk.config.style);
-            let room = desk::room(&self.instance, &manifest.sizes, cx);
-            for other in packages::styles() {
-                let on = design.is_none() && other.id == *style;
-                rows.push(match room {
-                    Some(_) => Row::Choice(other.name.into(), on, Act::Style(other.id)),
-                    None => Row::TooLarge(other.name.into()),
-                });
-            }
-            if design.is_none() && *style != desk.config.style {
-                rows.push(Row::Plain(
-                    "Use this style everywhere".into(),
-                    Act::Everywhere(style.clone()),
-                ));
-            }
-            if !manifest.settings.is_empty() {
+            if !designs.is_empty() && !manifest.settings.is_empty() {
                 rows.push(Row::Line);
             }
             for (name, setting) in &manifest.settings {
@@ -244,9 +230,11 @@ impl Menu {
             for (_, label, input) in &self.fields {
                 rows.push(Row::Field(label.clone(), input.clone()));
             }
-            rows.push(Row::Line);
+            if !rows.is_empty() {
+                rows.push(Row::Line);
+            }
         }
-        rows.push(Row::Plain("More…".into(), Act::More));
+        rows.push(Row::Plain("Settings…".into(), Act::More));
         rows.push(Row::Plain("Edit desktop".into(), Act::Arrange));
         rows.push(Row::Plain("Remove".into(), Act::Remove));
         rows.push(Row::Line);
@@ -276,24 +264,16 @@ impl Menu {
                     });
                 }
             }
-            Act::Style(id) => {
-                let desk = cx.global::<Desk>();
-                let usual = desk.config.style == id;
-                let sizes = desk.manifest(&instance).map(|widget| widget.sizes.clone());
+            Act::NoDesign => {
+                let manifest = cx.global::<Desk>().manifest(&instance);
+                let sizes = manifest.map(|widget| widget.sizes.clone());
                 if let Some(size) = desk::room(&instance, &sizes.unwrap_or_default(), cx) {
                     desk::edit_slot(&instance, cx, |slot| {
                         slot.design = None;
-                        slot.style = (!usual).then_some(id);
                         slot.size = Some(size.to_string());
                     });
                 }
             }
-            Act::Everywhere(id) => desk::edit(cx, |config| {
-                for slot in &mut config.widgets {
-                    slot.style = None;
-                }
-                config.style = id;
-            }),
             Act::Toggle(name, on) => {
                 desk::edit_slot(&instance, cx, |slot| {
                     slot.settings.insert(name.clone(), Value::Toggle(on));

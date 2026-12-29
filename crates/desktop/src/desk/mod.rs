@@ -127,15 +127,6 @@ impl Desk {
     }
 }
 
-pub fn whereabouts(slot: &Slot, cx: &App) -> String {
-    let screen = screen(cx);
-    let area = cx.global::<Desk>().area(slot, screen);
-    let third = |from: f32, to: f32, all: f32| (((from + to) / 2. / all * 3.) as usize).min(2);
-    let down = ["Top", "Middle", "Bottom"][third(area.top, area.bottom, screen.1)];
-    let across = ["left", "centre", "right"][third(area.left, area.right, screen.0)];
-    format!("{down} {across}")
-}
-
 fn screen(cx: &App) -> (f32, f32) {
     if let Some(free) = x11::get().and_then(|x11| x11.free(cx)) {
         return (free.size.width.into(), free.size.height.into());

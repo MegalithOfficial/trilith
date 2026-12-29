@@ -35,6 +35,8 @@ pub(crate) struct TextInput {
     content: SharedString,
     pub placeholder: SharedString,
     pub on_submit: Option<Submitted>,
+    /// With this, it keeps its text on Enter and Escape.
+    pub on_change: Option<Submitted>,
     pub stays: bool,
     selected_range: Range<usize>,
     selection_reversed: bool,
@@ -53,6 +55,7 @@ impl TextInput {
             content: SharedString::default(),
             placeholder: SharedString::default(),
             on_submit: None,
+            on_change: None,
             stays: false,
             selected_range: 0..0,
             selection_reversed: false,
@@ -75,7 +78,18 @@ impl TextInput {
         cx.notify();
     }
 
+    fn changed(&self, cx: &mut Context<Self>) {
+        if let Some(change) = self.on_change.clone() {
+            let text = self.text().to_owned();
+            cx.defer(move |cx| change(text, cx));
+        }
+    }
+
     fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
+        if self.on_change.is_some() {
+            window.blur(cx);
+            return;
+        }
         let text = self.content.trim().to_owned();
         if text.is_empty() || self.stays {
             return;
@@ -89,7 +103,9 @@ impl TextInput {
     }
 
     fn cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
-        self.reset(window, cx);
+        if self.on_change.is_none() {
+            self.reset(window, cx);
+        }
         window.blur(cx);
     }
 
@@ -399,6 +415,7 @@ impl EntityInputHandler for TextInput {
         self.selection_reversed = false;
         self.marked_range.take();
         window.notify_text_input_changed(&self.focus_handle);
+        self.changed(cx);
         cx.notify();
     }
 

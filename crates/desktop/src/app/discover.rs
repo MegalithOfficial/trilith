@@ -230,16 +230,9 @@ impl Shell {
             cx.notify();
             return;
         }
-        let page = self.pages(cx).into_iter().find(|page| match page {
-            Page::Placed(name) => {
-                let slot = cx.global::<Desk>().slot(name);
-                slot.is_some_and(|slot| slot.id == id)
-            }
-            Page::Stored(other) => other == id,
-        });
-        if let Some(page) = page {
-            self.tab = Tab::Installed;
-            self.turn_to(page, cx);
+        if self.item(id).is_some() {
+            self.go(Tab::Installed, cx);
+            self.turn_to(Page::Stored(id.into()), cx);
         }
         cx.notify();
     }

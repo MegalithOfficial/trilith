@@ -40,7 +40,7 @@ impl Shell {
                 })
         };
         let inside = match self.tab {
-            Tab::Installed => false,
+            Tab::Desktop | Tab::Installed => false,
             Tab::Discover => self.discover.is_open(),
             Tab::Develop => self.icons.is_some() || self.editor.is_some() || self.develop.is_open(),
         };
@@ -90,9 +90,9 @@ impl Shell {
                 .when(!on, |tab| tab.text_color(colors.quiet))
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.focus.focus(window, cx);
-                    shell.tab = tab;
+                    shell.go(tab, cx);
                     match tab {
-                        Tab::Installed => {}
+                        Tab::Desktop | Tab::Installed => {}
                         Tab::Discover => shell.search(false, cx),
                         Tab::Develop => shell.develop.look_again(),
                     }
@@ -107,6 +107,7 @@ impl Shell {
             .rounded(px(12.))
             .bg(colors.hover)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(tab("Desktop", Tab::Desktop, cx))
             .child(tab("Installed", Tab::Installed, cx))
             .child(tab("Discover", Tab::Discover, cx))
             .child(tab("Develop", Tab::Develop, cx));
@@ -157,7 +158,9 @@ impl Shell {
         colors: Colors,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let pages = self.pages(cx).into_iter().enumerate().filter(|(_, page)| {
+        let pages = self.pages(cx);
+        let empty = pages.is_empty();
+        let pages = pages.into_iter().enumerate().filter(|(_, page)| {
             let desk = cx.global::<Desk>();
             let id = match page {
                 Page::Placed(name) => desk.slot(name).map(|slot| slot.id.as_str()),
@@ -195,13 +198,13 @@ impl Shell {
                     .gap(px(3.))
                     .children(lines)
                     .when(nothing, |list| {
-                        list.child(
-                            div()
-                                .px(px(12.))
-                                .py(px(9.))
-                                .text_color(colors.quiet)
-                                .child("Nothing found"),
-                        )
+                        list.child(div().px(px(12.)).py(px(9.)).text_color(colors.quiet).child(
+                            if empty {
+                                "No widgets yet"
+                            } else {
+                                "Nothing found"
+                            },
+                        ))
                     }),
             )
             .children(self.newer.map(|version| {
@@ -283,7 +286,14 @@ impl Shell {
         let size = desk::size_of(&slot, item.map(|item| &*item.manifest));
         let about: SharedString = match (&page, look) {
             _ if problem => "Stopped".into(),
-            (Page::Stored(_), _) => "Not on the desktop".into(),
+            (Page::Stored(id), _) => {
+                let placed = desk.config.widgets.iter();
+                match placed.filter(|slot| slot.id == *id).count() {
+                    0 => "Not on the desktop".into(),
+                    1 => "On the desktop".into(),
+                    count => format!("{count} on the desktop").into(),
+                }
+            }
             (_, Some(look)) => format!("{}, {size}", look.name).into(),
             (_, None) => size.to_string().into(),
         };
@@ -299,6 +309,10 @@ impl Shell {
                 .get(format!("list {page:?}"), &slot, &usual, how, cx)
         });
         let on = self.page.as_ref() == Some(&page);
+        let placed = match &page {
+            Page::Placed(name) => Some(name.clone()),
+            Page::Stored(_) => None,
+        };
         Some(
             div()
                 .id(SharedString::from(format!("{page:?}")))
@@ -311,6 +325,14 @@ impl Shell {
                 .rounded(px(12.))
                 .when(on, |line| line.bg(colors.accent.opacity(0.18)))
                 .when(!on, |line| line.hover(|style| style.bg(colors.hover)))
+                .on_hover(cx.listener(move |shell, over: &bool, _, cx| {
+                    if *over {
+                        shell.pointed = placed.clone();
+                    } else if shell.pointed == placed {
+                        shell.pointed = None;
+                    }
+                    cx.notify();
+                }))
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.focus.focus(window, cx);
                     shell.turn_to(page.clone(), cx);

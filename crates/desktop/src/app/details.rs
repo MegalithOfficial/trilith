@@ -3,10 +3,22 @@ use crate::{config, desk::looks::Preview, ui::icon};
 use gpui::{AnyElement, Div, FontWeight, ObjectFit, Stateful, img, rgb, rgba, white};
 use trilith_runtime::manifest::{Kind, Size};
 
-const STAGE: f32 = 320.;
+const STAGE: (f32, f32) = (180., 320.);
 const CORNER: f32 = 14.;
 const SLOW: f32 = 0.2;
 const LOOK: (f32, f32) = (100., 84.);
+
+fn fact(name: &'static str, value: String, colors: Colors) -> Div {
+    div()
+        .flex()
+        .justify_between()
+        .gap(px(12.))
+        .py(px(9.))
+        .border_t_1()
+        .border_color(colors.border)
+        .child(div().flex_none().text_color(colors.quiet).child(name))
+        .child(div().min_w_0().truncate().child(value))
+}
 
 fn heading(text: &'static str) -> Div {
     div()
@@ -142,6 +154,19 @@ impl Shell {
     ) -> AnyElement {
         let panel = panel(colors);
         let Some(slot) = self.slot().cloned() else {
+            if self.tab == Tab::Desktop {
+                return panel
+                    .items_center()
+                    .justify_center()
+                    .gap(px(14.))
+                    .child(heading("Your desktop has no widgets yet"))
+                    .child(
+                        self.button("installed", "Choose one", colors.accent, colors.on_accent)
+                            .on_click(cx.listener(|shell, _, _, cx| shell.go(Tab::Installed, cx))),
+                    )
+                    .children(corners(colors))
+                    .into_any_element();
+            }
             return panel
                 .items_center()
                 .justify_center()
@@ -172,54 +197,45 @@ impl Shell {
         };
         let stage = self.stage(&slot, &manifest, &looks, window, cx);
         let worn = slot.style.clone();
-        let content = div()
-            .px(px(28.))
-            .py(px(22.))
-            .flex()
-            .items_start()
-            .gap(px(40.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(30.))
-                            .line_height(px(36.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(manifest.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .mt(px(4.))
-                            .text_color(colors.quiet)
-                            .child(manifest.about.clone()),
-                    )
-                    .children(self.trouble(colors, cx))
-                    .children(
-                        paragraphs(&manifest.description)
-                            .map(|text| div().mt(px(10.)).max_w(px(620.)).child(text)),
-                    )
-                    .child(self.looks(&slot, &manifest, &looks, colors, cx))
-                    .child(
-                        div().mt(px(12.)).flex().child(
+        let part = match self.part {
+            Part::Settings if manifest.settings.is_empty() => Part::Look,
+            part => part,
+        };
+        let usual = &cx.global::<Desk>().config.style;
+        let other = slot.style.clone().filter(|style| style != usual);
+        let everywhere = other.filter(|_| slot.design.is_none()).map(|style| {
+            self.button(
+                "everywhere",
+                "Use this style everywhere",
+                colors.hover,
+                colors.ink,
+            )
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.wear_everywhere(style.clone(), cx);
+            }))
+        });
+        let content = match part {
+            Part::Look => div()
+                .child(self.looks(&slot, &manifest, &looks, colors, cx))
+                .child(
+                    div()
+                        .mt(px(14.))
+                        .flex()
+                        .gap(px(8.))
+                        .children(everywhere)
+                        .child(
                             self.button("make", "Make your own style", colors.hover, colors.ink)
                                 .on_click(cx.listener(move |shell, _, _, cx| {
                                     shell.new_style(worn.clone(), cx);
                                 })),
                         ),
-                    )
-                    .child(self.settings(&slot, &manifest, colors, cx)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .pt(px(6.))
-                    .child(self.facts(&manifest, colors, cx))
-                    .child(self.actions(&manifest, colors, cx)),
-            );
+                ),
+            Part::Settings => self.settings(&manifest, colors, window, cx),
+            Part::About => self.about(&manifest, colors, cx),
+        };
         panel
+            .child(stage)
+            .child(self.title(&manifest, part, colors, cx))
             .child(
                 div()
                     .id("details")
@@ -227,11 +243,110 @@ impl Shell {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .child(stage)
+                    .px(px(28.))
+                    .pt(px(4.))
+                    .pb(px(24.))
                     .child(content),
             )
             .children(corners(colors))
             .into_any_element()
+    }
+
+    fn title(
+        &self,
+        manifest: &Manifest,
+        part: Part,
+        colors: Colors,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let is_placed = matches!(self.page, Some(Page::Placed(_)));
+        let remove = is_placed.then(|| {
+            self.button("remove", "Remove from desktop", colors.hover, colors.ink)
+                .on_click(cx.listener(|shell, _, _, cx| shell.remove(cx)))
+        });
+        let add = self
+            .button("add", "Add to desktop", colors.accent, colors.on_accent)
+            .on_click(cx.listener(|shell, _, _, cx| shell.add(cx)));
+        let parts = [
+            ("Look", Part::Look),
+            ("Settings", Part::Settings),
+            ("About", Part::About),
+        ];
+        let parts = parts
+            .into_iter()
+            .filter(|(_, other)| *other != Part::Settings || !manifest.settings.is_empty())
+            .map(|(name, other)| {
+                let on = part == other;
+                div()
+                    .id(name)
+                    .pb(px(8.))
+                    .border_b_2()
+                    .border_color(if on {
+                        colors.accent
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .font_weight(FontWeight::MEDIUM)
+                    .when(!on, |tab| {
+                        tab.text_color(colors.quiet)
+                            .hover(|style| style.text_color(colors.ink))
+                    })
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.focus.focus(window, cx);
+                        shell.show(other, cx);
+                    }))
+                    .child(name)
+            })
+            .collect::<Vec<_>>();
+        div()
+            .flex_none()
+            .px(px(28.))
+            .pt(px(18.))
+            .pb(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(20.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_size(px(26.))
+                                    .line_height(px(32.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate()
+                                    .child(manifest.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_color(colors.quiet)
+                                    .truncate()
+                                    .child(manifest.about.clone()),
+                            ),
+                    )
+                    .child(div().flex().gap(px(8.)).children(remove).child(add)),
+            )
+            .children(self.trouble(colors, cx))
+            .child(
+                div()
+                    .mt(px(14.))
+                    .flex()
+                    .gap(px(22.))
+                    .border_b_1()
+                    .border_color(colors.border)
+                    .children(parts),
+            )
+    }
+
+    fn about(&self, manifest: &Manifest, colors: Colors, cx: &mut Context<Self>) -> Div {
+        div()
+            .max_w(px(760.))
+            .children(paragraphs(&manifest.description).map(|text| div().mb(px(12.)).child(text)))
+            .child(self.facts(manifest, colors, cx))
+            .child(self.uninstaller(manifest, colors, cx))
     }
 
     fn index(&self, cx: &App) -> usize {
@@ -256,13 +371,22 @@ impl Shell {
         let size = desk::size_of(slot, Some(manifest));
         let (width, height) = (config::width(size), config::height(size));
         let room = f32::from(window.viewport_size().width) - 264. - 100.;
+        let tall = f32::from(window.viewport_size().height) * 0.55 - 142.;
+        let tall = tall.clamp(STAGE.0, STAGE.1);
         let how = Preview {
             size,
-            scale: ((STAGE - 48.) / height).min(room / width).min(1.),
+            scale: ((tall - 48.) / height).min(room / width).min(1.),
             dark,
             index: self.index(cx),
         };
-        let tile = self.previews.get("stage".into(), slot, &usual, how, cx);
+        let shown = Slot {
+            settings: match &self.typing {
+                Some(typing) => typing.before.clone(),
+                None => slot.settings.clone(),
+            },
+            ..slot.clone()
+        };
+        let tile = self.previews.get("stage".into(), &shown, &usual, how, cx);
         let problem = self.previews.problem("stage").map(|problem| {
             div()
                 .max_w(px(520.))
@@ -310,7 +434,7 @@ impl Shell {
             .map(|other| self.size(*other, *other == size, cx))
             .collect();
         div()
-            .h(px(STAGE))
+            .h(px(tall))
             .flex_none()
             .relative()
             .bg(behind)
@@ -348,23 +472,9 @@ impl Shell {
         if !self.is_changed(manifest) {
             return None;
         }
-        let name = name.clone();
-        let alike = self.alike(cx);
-        let apply = if alike.len() > 1 {
+        let apply = if desk::room(name, &[size], cx).is_some() {
             pill("Apply", true)
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.applying = match shell.applying {
-                        Some(_) => None,
-                        None => Some([name.clone()].into()),
-                    };
-                    cx.notify();
-                }))
-                .into_any_element()
-        } else if desk::room(&name, &[size], cx).is_some() {
-            pill("Apply", true)
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.apply(&[name.clone()].into(), cx);
-                }))
+                .on_click(cx.listener(|shell, _, _, cx| shell.apply(cx)))
                 .into_any_element()
         } else {
             div()
@@ -373,134 +483,8 @@ impl Shell {
                 .child(format!("No room for {size} where it is"))
                 .into_any_element()
         };
-        let reset = pill("Reset", false).on_click(cx.listener(|shell, _, _, cx| shell.reset(cx)));
-        let buttons = bar([apply, reset.into_any_element()]).items_center();
-        let Some(chosen) = &self.applying else {
-            return Some(buttons);
-        };
-        let choice = self.choice(manifest, size, &alike, chosen, cx);
-        Some(
-            div()
-                .absolute()
-                .flex()
-                .flex_col()
-                .items_end()
-                .gap(px(8.))
-                .child(buttons.relative())
-                .child(choice),
-        )
-    }
-
-    fn choice(
-        &self,
-        manifest: &Manifest,
-        size: Size,
-        alike: &[Slot],
-        chosen: &BTreeSet<String>,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let looks = self.item(&manifest.id).map(|item| &item.looks);
-        let row = |id: String, text: String, note: Option<String>, on: bool| {
-            div()
-                .id(SharedString::from(id))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .px(px(10.))
-                .py(px(6.))
-                .rounded(px(9.))
-                .hover(|style| style.bg(rgba(0xffffff24)))
-                .child(
-                    div()
-                        .size(px(18.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(5.))
-                        .when(on, |square| {
-                            square
-                                .bg(white())
-                                .child(icon("check", 13., rgb(0x17181a).into()))
-                        })
-                        .when(!on, |square| {
-                            square.border(px(1.5)).border_color(rgba(0xffffffa0))
-                        }),
-                )
-                .child(div().child(text))
-                .children(note.map(|note| div().text_color(rgba(0xffffffb0)).child(note)))
-        };
-        let everything: BTreeSet<_> = alike.iter().map(|slot| slot.instance.clone()).collect();
-        let all = *chosen == everything;
-        let rows: Vec<_> = alike
-            .iter()
-            .map(|slot| {
-                let name = slot.instance.clone();
-                let now = desk::size_of(slot, Some(manifest));
-                let look = looks.and_then(|looks| looks.iter().find(|look| look.is_on(slot)));
-                let place = desk::whereabouts(slot, cx);
-                let text = match look {
-                    Some(look) => format!("{place}, {} {now}", look.name),
-                    None => format!("{place}, {now}"),
-                };
-                let fits = desk::room(&name, &[size], cx).is_some();
-                let note = (!fits).then(|| format!("no room for {size}"));
-                let on = chosen.contains(&name);
-                row(format!("apply {name}"), text, note, on).on_click(cx.listener(
-                    move |shell, _, _, cx| {
-                        if let Some(chosen) = &mut shell.applying
-                            && !chosen.remove(&name)
-                        {
-                            chosen.insert(name.clone());
-                        }
-                        cx.notify();
-                    },
-                ))
-            })
-            .collect();
-        let every = row("apply all".into(), "All".into(), None, all).on_click(cx.listener(
-            move |shell, _, _, cx| {
-                shell.applying = Some(if all {
-                    BTreeSet::new()
-                } else {
-                    everything.clone()
-                });
-                cx.notify();
-            },
-        ));
-        let count = chosen.len();
-        let text = match count {
-            0 => "Choose at least one".to_owned(),
-            1 => "Apply to 1 widget".to_owned(),
-            _ => format!("Apply to {count} widgets"),
-        };
-        let chosen = chosen.clone();
-        div()
-            .p(px(6.))
-            .rounded(px(14.))
-            .bg(rgba(0x000000d9))
-            .text_color(white())
-            .block_mouse_except_scroll()
-            .flex()
-            .flex_col()
-            .child(every)
-            .child(
-                div()
-                    .id("alike")
-                    .max_h(px(136.))
-                    .overflow_y_scroll()
-                    .children(rows),
-            )
-            .child(
-                pill(text, count > 0)
-                    .mt(px(6.))
-                    .justify_center()
-                    .when(count > 0, |button| {
-                        button.on_click(cx.listener(move |shell, _, _, cx| {
-                            shell.apply(&chosen, cx);
-                        }))
-                    }),
-            )
+        let reset = pill("Discard", false).on_click(cx.listener(|shell, _, _, cx| shell.reset(cx)));
+        Some(bar([apply, reset.into_any_element()]).items_center())
     }
 
     fn size(&self, size: Size, on: bool, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -632,118 +616,11 @@ impl Shell {
             })
             .collect();
         div()
-            .mt(px(16.))
             .ml(px(-5.))
             .flex()
             .flex_wrap()
             .gap(px(10.))
             .children(looks)
-    }
-
-    fn settings(
-        &self,
-        slot: &Slot,
-        manifest: &Manifest,
-        colors: Colors,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let line = |label: SharedString, note: SharedString| {
-            div()
-                .min_h(px(46.))
-                .py(px(6.))
-                .flex()
-                .items_center()
-                .gap(px(16.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(label)
-                        .when(!note.is_empty(), |label| {
-                            label.child(
-                                div()
-                                    .text_size(px(13.))
-                                    .line_height(px(17.))
-                                    .text_color(colors.quiet)
-                                    .child(note),
-                            )
-                        }),
-                )
-        };
-        let mut lines = Vec::new();
-        for (name, declared) in &manifest.settings {
-            let (label, note) = (declared.label.clone().into(), declared.note.clone().into());
-            let Some(now) = looks::setting(manifest, slot, name) else {
-                continue;
-            };
-            if let Setting::Toggle(on) = now {
-                let slides = self.flipped.as_ref() == Some(name);
-                let name = name.clone();
-                lines.push(
-                    line(label, note)
-                        .id(SharedString::from(format!("setting {name}")))
-                        .child(ui::switch(&name, on, slides, colors))
-                        .on_click(cx.listener(move |shell, _, _, cx| {
-                            shell.flipped = Some(name.clone());
-                            shell.set(&name, Value::Toggle(!on), cx);
-                        }))
-                        .into_any_element(),
-                );
-            } else if !declared.choices.is_empty() {
-                let now = match &now {
-                    Setting::Text(text) => text.clone(),
-                    Setting::Number(number) => number.to_string(),
-                    Setting::Toggle(_) => String::new(),
-                };
-                let choices = declared.choices.iter().map(|choice| {
-                    let (name, text) = (name.clone(), choice.clone());
-                    let on = *choice == now;
-                    div()
-                        .id(SharedString::from(format!("{name} {choice}")))
-                        .px(px(11.))
-                        .py(px(4.))
-                        .rounded(px(8.))
-                        .when(on, |button| {
-                            button.bg(colors.accent).text_color(colors.on_accent)
-                        })
-                        .when(!on, |button| button.hover(|style| style.bg(colors.hover)))
-                        .on_click(cx.listener(move |shell, _, _, cx| {
-                            shell.submit(&name, text.clone(), cx);
-                        }))
-                        .child(choice.clone())
-                });
-                let choices: Vec<_> = choices.collect();
-                lines.push(
-                    line(label, note)
-                        .child(div().flex().flex_wrap().gap(px(4.)).children(choices))
-                        .into_any_element(),
-                );
-            }
-        }
-        for (_, label, note, input) in &self.fields {
-            lines.push(
-                line(label.clone(), note.clone())
-                    .child(
-                        div()
-                            .w(px(200.))
-                            .h(px(34.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .px(px(11.))
-                            .rounded(px(9.))
-                            .bg(colors.hover)
-                            .child(input.clone()),
-                    )
-                    .into_any_element(),
-            );
-        }
-        div()
-            .mt(px(14.))
-            .max_w(px(620.))
-            .flex()
-            .flex_col()
-            .children(lines)
     }
 
     fn facts(&self, manifest: &Manifest, colors: Colors, cx: &App) -> impl IntoElement + use<> {
@@ -767,17 +644,7 @@ impl Shell {
         ];
         let facts = facts.into_iter().filter_map(|(name, value)| {
             let value = value.filter(|value| !value.is_empty())?;
-            Some(
-                div()
-                    .flex()
-                    .justify_between()
-                    .gap(px(12.))
-                    .py(px(9.))
-                    .border_t_1()
-                    .border_color(colors.border)
-                    .child(div().flex_none().text_color(colors.quiet).child(name))
-                    .child(div().min_w_0().truncate().child(value)),
-            )
+            Some(fact(name, value, colors))
         });
         div()
             .child(heading("What it can do"))
@@ -790,13 +657,12 @@ impl Shell {
             .children(facts)
     }
 
-    fn actions(
+    fn uninstaller(
         &self,
         manifest: &Manifest,
         colors: Colors,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let clear = gpui::transparent_black();
         let buttons = if self.uninstalling {
             div()
                 .child(div().mb(px(10.)).child(format!(
@@ -820,22 +686,15 @@ impl Shell {
                         ),
                 )
         } else {
-            let main = match &self.page {
-                Some(Page::Placed(_)) => self
-                    .button("remove", "Remove from desktop", colors.hover, colors.ink)
-                    .on_click(cx.listener(|shell, _, _, cx| shell.remove(cx))),
-                _ => self
-                    .button("add", "Add to desktop", colors.accent, colors.on_accent)
-                    .on_click(cx.listener(|shell, _, _, cx| shell.add(cx))),
-            };
-            let uninstall = packages::is_own(&manifest.id).then(|| {
-                self.button("uninstall", "Uninstall", clear, colors.danger)
-                    .on_click(cx.listener(|shell, _, _, cx| {
-                        shell.uninstalling = true;
-                        cx.notify();
-                    }))
-            });
-            div().flex().gap(px(4.)).child(main).children(uninstall)
+            let uninstall =
+                (self.tab == Tab::Installed && packages::is_own(&manifest.id)).then(|| {
+                    self.button("uninstall", "Uninstall", colors.hover, colors.danger)
+                        .on_click(cx.listener(|shell, _, _, cx| {
+                            shell.uninstalling = true;
+                            cx.notify();
+                        }))
+                });
+            div().flex().children(uninstall)
         };
         let problem = self.problem.clone();
         div()
