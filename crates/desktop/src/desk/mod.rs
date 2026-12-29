@@ -380,6 +380,7 @@ pub fn open_window(slot: &Slot, cx: &mut App) {
             })
         },
         focus: false,
+        inactive_frame_interval: Some(screens::pace(&screen.name, cx)),
         display_id: match on_x11 {
             Some(_) => None,
             None => screens::display(&screen.name, cx),

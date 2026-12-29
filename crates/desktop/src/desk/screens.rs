@@ -76,6 +76,23 @@ pub fn display(name: &str, cx: &App) -> Option<DisplayId> {
         .next()
 }
 
+/// GPUI gives windows that aren't active 30 frames a second, which stutters on
+/// most screens. This is the slowest rate from 60 up that the screen can show
+/// evenly: 82 with 165 Hz.
+pub fn pace(name: &str, cx: &App) -> Duration {
+    let display = display(name, cx).and_then(|id| cx.find_display(id));
+    let refresh = display.and_then(|display| display.refresh_interval());
+    evenly(refresh.unwrap_or(SLOWEST))
+}
+
+const SLOWEST: Duration = Duration::from_micros(16_667);
+
+fn evenly(refresh: Duration) -> Duration {
+    let times = SLOWEST.as_secs_f32() / refresh.as_secs_f32().max(0.001);
+    // A 59.94 Hz screen is still a 60 Hz one.
+    refresh * ((times + 0.01) as u32).max(1)
+}
+
 /// The one at a point, or the closest one.
 pub fn at(screens: &[Screen], (x, y): (f32, f32)) -> Option<&Screen> {
     let away = |screen: &Screen| {
@@ -345,6 +362,16 @@ mod tests {
         ] {
             assert_eq!(at(&screens, point).unwrap().name, name);
         }
+    }
+
+    #[test]
+    fn frames_fit_the_screen() {
+        let rate = |hertz: f64| {
+            let interval = evenly(Duration::from_secs_f64(1. / hertz));
+            (1. / interval.as_secs_f64()).round()
+        };
+        let rates = [30., 59.94, 60., 75., 120., 144., 165., 240.].map(rate);
+        assert_eq!(rates, [30., 60., 60., 75., 60., 72., 83., 60.]);
     }
 
     #[test]
