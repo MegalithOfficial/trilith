@@ -18,7 +18,7 @@ use crate::{
         bundle::{self, Kind},
     },
     tile::scene::Files,
-    tile::style::{Style, Surroundings},
+    tile::style::{Style, Surroundings, add_all_fonts},
     tile::{Tile, icons::Icons},
     ui::input,
 };
@@ -30,8 +30,8 @@ use gpui::{
 };
 use notify::Watcher;
 use std::{
-    collections::{BTreeMap, HashMap},
-    path::PathBuf,
+    collections::{BTreeMap, BTreeSet, HashMap},
+    path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
@@ -180,11 +180,24 @@ pub fn load_widget(runtime: &Runtime, id: &str) -> Result<Package> {
     runtime.load(&folder.join("widget.wasm"), manifest)
 }
 
+fn compile_design(runtime: &Runtime, folder: &Path) -> Result<Design> {
+    let manifest = DesignManifest::read(&folder.join("design.toml"))?;
+    runtime.load_design(&folder.join("design.wasm"), manifest)
+}
+
 fn load_design(runtime: &Runtime, widget: &str, id: &str, cx: &App) -> Result<(Design, Files)> {
     let folder = bundle::find(Kind::Design, id, Some(widget));
-    let manifest = DesignManifest::read(&folder.join("design.toml"))?;
-    let design = runtime.load_design(&folder.join("design.wasm"), manifest)?;
+    let design = compile_design(runtime, &folder)?;
     Ok((design, Files::load(&folder, cx)?))
+}
+
+/// The runtime keeps what it has compiled, so loading it afterwards is quick.
+/// That also reports what is wrong with it.
+pub fn compile(runtime: &Runtime, widget: &str, design: Option<&str>) {
+    let _ = load_widget(runtime, widget);
+    if let Some(id) = design {
+        let _ = compile_design(runtime, &bundle::find(Kind::Design, id, Some(widget)));
+    }
 }
 
 pub fn load_style(slot: &Slot, cx: &App) -> Result<Style> {
@@ -715,7 +728,18 @@ pub fn start(cx: &mut App) -> Result<()> {
     let config = Config::load().context("couldn't read the settings")?;
     let (runtime, mut events) = Runtime::new(&config::state(), web::secrets())?;
     let widgets = config.widgets.clone();
-    let picture = wallpaper(cx);
+    add_all_fonts(cx);
+    let programs: BTreeSet<_> = widgets
+        .iter()
+        .map(|slot| (&slot.id, &slot.design))
+        .collect();
+    let picture = std::thread::scope(|scope| {
+        for (widget, design) in programs {
+            let runtime = &runtime;
+            scope.spawn(move || compile(runtime, widget, design.as_deref()));
+        }
+        wallpaper(cx)
+    });
     cx.set_global(Desk::new(runtime.into(), config, picture));
     cx.spawn(async move |cx| {
         while let Some((instance, event)) = events.recv().await {

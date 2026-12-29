@@ -1,5 +1,8 @@
 use crate::desk::wallpaper::Swatch;
-use crate::packages::bundle::{self, Kind};
+use crate::packages::{
+    self,
+    bundle::{self, Kind},
+};
 use anyhow::{Context, Result, anyhow};
 use gpui::{App, FontWeight, Hsla, Rgba, SpringConfig, black, white};
 use serde::Deserialize;
@@ -316,7 +319,12 @@ impl Style {
 
     fn parse(text: &str, fonts: Vec<Cow<'static, [u8]>>, cx: &App) -> Result<Self> {
         let style: Self = toml::from_str(text)?;
-        if !add_fonts(fonts, cx)? {
+        add_fonts(fonts, cx)?;
+        static CHECKED: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
+        let mut checked = CHECKED
+            .lock()
+            .unwrap_or_else(|checked| checked.into_inner());
+        if !checked.get_or_insert_default().insert(sum(text.as_bytes())) {
             return Ok(style);
         }
         let known = cx.text_system().all_font_names();
@@ -385,25 +393,49 @@ impl Style {
     }
 }
 
-/// Adding fonts makes GPUI drop its layout cache, so known ones are skipped.
-/// Returns whether any were new.
-pub fn add_fonts(mut fonts: Vec<Cow<'static, [u8]>>, cx: &App) -> Result<bool> {
+fn sum(bytes: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// After any new font GPUI looks through all fonts of the system again for every
+/// text, which takes long enough to notice. So they are added together, before
+/// there is a window.
+pub fn add_all_fonts(cx: &App) {
+    let styles = packages::folders(Path::new("styles"));
+    let designs = packages::folders(Path::new("designs"))
+        .into_iter()
+        .filter_map(|widget| Some(Path::new("designs").join(widget.file_name()?)))
+        .flat_map(|widget| packages::folders(&widget));
+    let own = styles.into_iter().chain(designs);
+    let all = BUILT_IN
+        .iter()
+        .flat_map(|style| style.fonts)
+        .map(|(_, font)| Cow::Borrowed(*font))
+        .chain(own.filter_map(|folder| fonts(&folder).ok()).flatten())
+        .collect();
+    if let Err(error) = add_fonts(all, cx) {
+        eprintln!("trilith: couldn't add the fonts: {error:#}");
+    }
+}
+
+/// Skips the ones that were added before.
+pub fn add_fonts(mut fonts: Vec<Cow<'static, [u8]>>, cx: &App) -> Result<()> {
     static KNOWN: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
     let mut known = KNOWN.lock().unwrap_or_else(|known| known.into_inner());
     let known = known.get_or_insert_default();
-    let sum = |font: &[u8]| {
-        let mut hasher = DefaultHasher::new();
-        font.hash(&mut hasher);
-        hasher.finish()
-    };
-    fonts.retain(|font| !known.contains(&sum(font)));
+    let mut sums = HashSet::new();
+    fonts.retain(|font| {
+        let sum = sum(font);
+        !known.contains(&sum) && sums.insert(sum)
+    });
     if fonts.is_empty() {
-        return Ok(false);
+        return Ok(());
     }
-    let sums: Vec<_> = fonts.iter().map(|font| sum(font)).collect();
     cx.text_system().add_fonts(fonts)?;
     known.extend(sums);
-    Ok(true)
+    Ok(())
 }
 
 pub fn fonts(folder: &Path) -> Result<Vec<Cow<'static, [u8]>>> {

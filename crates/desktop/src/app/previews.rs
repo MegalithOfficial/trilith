@@ -1,12 +1,17 @@
 use super::{Shell, Tab};
 use crate::{
     config::Slot,
-    desk::looks::{self, Preview},
+    desk::{
+        self, Desk,
+        looks::{self, Preview},
+    },
     tile::Tile,
 };
 use gpui::{Context, Entity};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+/// A widget and its design.
+type Program = (String, Option<String>);
 type Wanted = (Slot, Option<String>, Preview);
 
 #[derive(Default)]
@@ -22,6 +27,8 @@ struct Place {
 pub struct Previews {
     places: HashMap<String, Place>,
     order: Vec<String>,
+    compiling: HashSet<Program>,
+    compiled: HashSet<Program>,
 }
 
 impl Previews {
@@ -55,13 +62,47 @@ impl Previews {
         self.places.get(place)?.problem.as_deref()
     }
 
+    /// Compiling takes long enough to see the window stop.
+    fn compile(&mut self, cx: &mut Context<Shell>) {
+        for place in self.places.values() {
+            let Some((slot, ..)) = &place.wanted else {
+                continue;
+            };
+            let program = (slot.id.clone(), slot.design.clone());
+            if self.compiled.contains(&program) || !self.compiling.insert(program.clone()) {
+                continue;
+            }
+            let runtime = cx.global::<Desk>().runtime.clone();
+            let compiling = cx.background_executor().spawn(async move {
+                desk::compile(&runtime, &program.0, program.1.as_deref());
+                program
+            });
+            cx.spawn(async move |this, cx| {
+                let program = compiling.await;
+                let _ = this.update(cx, |shell, cx| {
+                    shell.previews.compiled.insert(program);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
     /// Returns whether there are others to start.
     pub fn end(&mut self, cx: &mut Context<Shell>) -> bool {
         self.places.retain(|place, _| self.order.contains(place));
+        self.compile(cx);
         let mut started = false;
         for place in &self.order {
             let entry = self.places.get_mut(place).expect("it was just asked for");
             if entry.made == entry.wanted {
+                continue;
+            }
+            let Some((slot, _, how)) = &entry.wanted else {
+                continue;
+            };
+            let program = (slot.id.clone(), slot.design.clone());
+            if !self.compiled.contains(&program) {
                 continue;
             }
             if started {
@@ -69,9 +110,6 @@ impl Previews {
             }
             started = true;
             entry.made = entry.wanted.clone();
-            let Some((slot, _, how)) = &entry.wanted else {
-                continue;
-            };
             match looks::preview(slot, *how, cx) {
                 Ok(tile) => {
                     entry.problem = None;

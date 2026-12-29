@@ -21,7 +21,7 @@ pub struct Entry {
 }
 
 /// The user's folders go first and replace built-in ones of the same name.
-fn folders(place: &Path) -> Vec<PathBuf> {
+pub fn folders(place: &Path) -> Vec<PathBuf> {
     let mut folders: Vec<PathBuf> = Vec::new();
     for root in [Some(data()), shared()].into_iter().flatten() {
         let entries = std::fs::read_dir(root.join(place)).into_iter().flatten();
