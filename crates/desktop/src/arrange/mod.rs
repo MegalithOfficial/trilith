@@ -1,5 +1,5 @@
 mod drag;
-mod hidden;
+pub mod hidden;
 mod row;
 mod widgets;
 
@@ -180,6 +180,7 @@ pub fn open_with(new: Option<Slot>, cx: &mut App) {
         history: Vec::new(),
         aside: HashMap::new(),
     });
+    desk::rest(cx);
     if let Some(slot) = new {
         desk::add_near(slot, cx);
     }
@@ -527,6 +528,7 @@ impl Arrange {
             cx.update(|cx| {
                 close_panes(panes.unwrap_or_default(), cx);
                 cx.global_mut::<Desk>().leaving = false;
+                desk::rest(cx);
             });
         })
         .detach();

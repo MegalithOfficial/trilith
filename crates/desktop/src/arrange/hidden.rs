@@ -58,8 +58,6 @@ impl Hidden {
     }
 
     fn with_kwin() -> Result<Self> {
-        let connection = Connection::session()?;
-        let scripting = ScriptingProxy::new(&connection)?;
         let name = format!(
             "trilith-arrange-{}-{}",
             std::process::id(),
@@ -69,17 +67,7 @@ impl Hidden {
             "const PROGRAM = 0;",
             &format!("const PROGRAM = {};", std::process::id()),
         );
-        let folder = crate::config::state();
-        std::fs::create_dir_all(&folder)?;
-        let path = folder.join("arrange.js");
-        std::fs::write(&path, text)?;
-        let number = scripting.load_script(&path.to_string_lossy(), &name)?;
-        ensure!(number >= 0, "KWin didn't load the script");
-        let script = OwnedObjectPath::try_from(format!("/Scripting/Script{number}"))?;
-        ScriptProxy::builder(&connection)
-            .path(script)?
-            .build()?
-            .run()?;
+        let scripting = run(&name, &text)?;
         Ok(Self::KWin { scripting, name })
     }
 
@@ -116,7 +104,29 @@ impl Hidden {
     }
 }
 
-fn is_kwin() -> bool {
+pub fn scripting() -> Result<ScriptingProxy<'static>> {
+    Ok(ScriptingProxy::new(&Connection::session()?)?)
+}
+
+/// Runs a script in KWin.
+pub fn run(name: &str, text: &str) -> Result<ScriptingProxy<'static>> {
+    let connection = Connection::session()?;
+    let scripting = ScriptingProxy::new(&connection)?;
+    let folder = crate::config::state();
+    std::fs::create_dir_all(&folder)?;
+    // KWin may read it later, so it stays. Without the numbers it is one file.
+    let file = name.trim_end_matches(|letter: char| letter.is_ascii_digit() || letter == '-');
+    let path = folder.join(format!("{file}.js"));
+    std::fs::write(&path, text)?;
+    let number = scripting.load_script(&path.to_string_lossy(), name)?;
+    ensure!(number >= 0, "KWin didn't load the script");
+    let script = OwnedObjectPath::try_from(format!("/Scripting/Script{number}"))?;
+    let script = ScriptProxy::builder(&connection).path(script)?.build()?;
+    script.run()?;
+    Ok(scripting)
+}
+
+pub fn is_kwin() -> bool {
     std::env::var("XDG_CURRENT_DESKTOP")
         .is_ok_and(|desktops| desktops.split(':').any(|desktop| desktop == "KDE"))
 }

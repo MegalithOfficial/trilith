@@ -39,6 +39,13 @@ impl Area {
         (self.right - self.left, self.bottom - self.top)
     }
 
+    pub fn contains(&self, other: &Self) -> bool {
+        self.left <= other.left
+            && self.top <= other.top
+            && self.right >= other.right
+            && self.bottom >= other.bottom
+    }
+
     pub fn shifted(&self, (x, y): (f32, f32)) -> Self {
         Self {
             left: self.left + x,

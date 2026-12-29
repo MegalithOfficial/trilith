@@ -52,6 +52,8 @@ pub struct Tile {
     glow: Rc<Glow>,
     _watching: Task<()>,
     mark: Option<Mark>,
+    /// Whether nobody can see it.
+    rests: bool,
 }
 
 impl Tile {
@@ -80,6 +82,7 @@ impl Tile {
             moves: false,
             glow: Rc::default(),
             mark: None,
+            rests: false,
         }
     }
 
@@ -87,6 +90,16 @@ impl Tile {
         if self.mark != mark {
             self.mark = mark;
             cx.notify();
+        }
+    }
+
+    pub fn rest(&mut self, rests: bool, cx: &mut Context<Self>) {
+        if self.rests != rests {
+            self.rests = rests;
+            self.stage.update(cx, |stage, _| stage.rests = rests);
+            if !rests {
+                cx.notify();
+            }
         }
     }
 
@@ -131,7 +144,9 @@ impl Tile {
                 let update = this.update(cx, |this: &mut Tile, cx| {
                     if this.state != now && now != State::Loading {
                         this.state = now;
-                        cx.notify();
+                        if !this.rests {
+                            cx.notify();
+                        }
                     }
                 });
                 if update.is_err() || state.changed().await.is_err() {
@@ -237,7 +252,9 @@ impl Tile {
                 let tile = Stage::draw(
                     &stage, &scene, self.scale, &tell, &picture, &glow, window, cx,
                 );
-                glow.finish(window, cx);
+                if !self.rests {
+                    glow.finish(window, cx);
+                }
                 return tile;
             }
             State::Stopped(reason) => Arc::new(stopped(reason)),
@@ -279,7 +296,9 @@ impl Tile {
         };
         let tile = draw.tile(&tree, window);
         self.moves = draw.moves;
-        self.glow.finish(window, cx);
+        if !self.rests {
+            self.glow.finish(window, cx);
+        }
         tile.into_any_element()
     }
 }

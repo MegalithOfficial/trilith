@@ -51,6 +51,7 @@ pub struct Stage {
     last: Option<Instant>,
     clock: f64,
     pub speed: f32,
+    pub rests: bool,
     hovered: Option<String>,
     held: Option<String>,
     images: HashMap<String, Option<Arc<RenderImage>>>,
@@ -69,6 +70,7 @@ impl Stage {
             last: None,
             clock: 0.,
             speed: 1.,
+            rests: false,
             hovered: None,
             held: None,
             images: HashMap::new(),
@@ -213,7 +215,8 @@ impl Stage {
         let (placed, wait) = this.update(cx, |stage, _| {
             stage.advance(scene, &keys, scale, Instant::now())
         });
-        let nap = wait.and_then(|wait| {
+        let rests = this.read(cx).rests;
+        let nap = wait.filter(|_| !rests).and_then(|wait| {
             if wait < SHORTEST_NAP {
                 window.request_animation_frame();
                 return None;

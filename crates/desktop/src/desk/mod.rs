@@ -1,4 +1,5 @@
 pub mod background;
+mod covers;
 pub mod layout;
 pub mod looks;
 pub mod menu;
@@ -48,6 +49,8 @@ pub struct Desk {
     /// The main one first. Never empty.
     pub screens: Vec<Screen>,
     pub open: HashMap<String, Open>,
+    /// Windows that hide what is behind them.
+    covers: Vec<Area>,
     picture: Option<Wallpaper>,
     pub palette: Palette,
     pub menu: Option<AnyWindowHandle>,
@@ -87,6 +90,7 @@ impl Desk {
             config,
             screens,
             open: HashMap::new(),
+            covers: Vec::new(),
             palette: picture.as_ref().map(Wallpaper::palette).unwrap_or_default(),
             picture,
             menu: None,
@@ -516,6 +520,21 @@ pub fn apply(config: Config, cx: &mut App) {
             eprintln!("trilith: couldn't show {}: {error:#}", slot.instance);
         }
     }
+    rest(cx);
+}
+
+/// Widgets behind a window don't draw.
+pub fn rest(cx: &mut App) {
+    let desk = cx.global::<Desk>();
+    let tiles = desk.config.widgets.iter().filter_map(|slot| {
+        let tile = desk.open.get(&slot.instance)?.tile.clone();
+        let area = desk.placed(slot)?;
+        let rests = desk.arranging.is_none() && desk.covers.iter().any(|it| it.contains(&area));
+        Some((tile, rests))
+    });
+    for (tile, rests) in tiles.collect::<Vec<_>>() {
+        tile.update(cx, |tile, cx| tile.rest(rests, cx));
+    }
 }
 
 pub fn edit(cx: &mut App, change: impl FnOnce(&mut Config)) {
@@ -883,6 +902,7 @@ pub fn start(cx: &mut App) -> Result<()> {
     if let Err(error) = follow_screens(changes, cx) {
         eprintln!("trilith: widgets won't follow the screens: {error:#}");
     }
+    covers::follow(cx);
     if let Err(error) = follow_settings(cx) {
         eprintln!("trilith: changes to the settings need a restart: {error:#}");
     }
