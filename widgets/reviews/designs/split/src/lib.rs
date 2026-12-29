@@ -5,6 +5,7 @@ struct Reviews {
     now: i64,
     asked: usize,
     updated: usize,
+    search: String,
     pulls: Vec<Pull>,
 }
 
@@ -42,6 +43,7 @@ enum Checks {
 enum Msg {
     Open(String),
     OpenAll,
+    Search(String),
 }
 
 const INK: &str = "#17151c";
@@ -113,18 +115,46 @@ fn line(pull: &Pull, now: i64, width: f32) -> Layer {
 
 fn draw(reviews: Reviews, place: &Place) -> Scene {
     let (w, h) = (place.width, place.height);
-    let fits = ((h - 30.) / LINE) as usize;
-    let top = (h - fits as f32 * LINE) / 2.;
+    let nothing = if reviews.search.is_empty() {
+        "Nothing to review"
+    } else {
+        "Nothing found"
+    };
+    let top = 22.;
     let left = SIDE + 26.;
-    let lines = reviews.pulls.iter().take(fits).enumerate();
+    let lines = reviews.pulls.iter().enumerate();
     let lines = lines.map(|(index, pull)| {
         let y = top + index as f32 * LINE;
         line(pull, reviews.now, w - left - 26.)
             .at(left, y)
             .name(&pull.url)
             .enter(|from| from.at(left + 24., y).opacity(0.))
-            .delay(index as u32 * 45)
+            .delay(index.min(7) as u32 * 45)
     });
+    // Another name starts from the top again.
+    let lines = group(lines)
+        .clip(SIDE, 0., w - SIDE, h)
+        .name(format!("found {}", reviews.search));
+    let search = if reviews.search.is_empty() {
+        field(SIDE - 72., 36., "Search", Msg::Search)
+            .fill(INK)
+            .at(36., 56.)
+    } else {
+        group([
+            rect(SIDE - 48., 36.).fill("#ffffff01"),
+            words(&reviews.search, 14., 600.)
+                .fill(INK)
+                .cut(SIDE - 96.)
+                .at(12., 23.),
+            icon(Icon::X, 14.)
+                .style(Weight::Bold)
+                .fill(INK)
+                .at(SIDE - 66., 18.),
+        ])
+        .label("Clear the search")
+        .press(Msg::Search(String::new()))
+        .at(24., 56.)
+    };
 
     Scene::new()
         .add(rect(w, h).radius(28.).fill(INK))
@@ -136,6 +166,13 @@ fn draw(reviews: Reviews, place: &Place) -> Scene {
                 .press(Msg::OpenAll),
         )
         .add(words("Reviews", 16., 600.).fill(INK).at(24., 38.))
+        .add(
+            rect(SIDE - 48., 36.)
+                .radius(12.)
+                .fill("#17151c1a")
+                .at(24., 56.),
+        )
+        .add(search)
         .add(
             words(reviews.pulls.len(), 118., 700.)
                 .tracking(-6.)
@@ -154,12 +191,12 @@ fn draw(reviews: Reviews, place: &Place) -> Scene {
                 .at(24., h - 23.),
         )
         .add_if(reviews.pulls.is_empty(), || {
-            words("Nothing to review", 17., 600.)
+            words(nothing, 17., 600.)
                 .fill("#ffffffa6")
                 .anchor(Across::Center, Along::Middle)
                 .at((w + SIDE) / 2., h / 2.)
         })
-        .extend(lines)
+        .add(lines)
 }
 
 trilith_design::design!(draw);

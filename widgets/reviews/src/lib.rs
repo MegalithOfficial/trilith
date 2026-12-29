@@ -8,6 +8,7 @@ enum Msg {
     Show(Tab),
     Open(String),
     OpenAll,
+    Search(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Deserialize)]
@@ -29,6 +30,15 @@ impl Tab {
 
 struct Reviews {
     tab: Tab,
+    search: String,
+}
+
+impl Reviews {
+    fn finds(&self, pull: &Pull) -> bool {
+        let about = format!("{} {} #{}", pull.title, pull.repository, pull.number).to_lowercase();
+        let wanted = self.search.to_lowercase();
+        wanted.split_whitespace().all(|word| about.contains(word))
+    }
 }
 
 #[derive(Serialize)]
@@ -36,7 +46,8 @@ struct Facts<'a> {
     now: i64,
     asked: usize,
     updated: usize,
-    pulls: &'a [Pull],
+    search: String,
+    pulls: Vec<&'a Pull>,
 }
 
 fn thousands(number: u64) -> String {
@@ -78,7 +89,10 @@ impl Widget for Reviews {
     type Msg = Msg;
 
     fn new(_: &Settings) -> Self {
-        Self { tab: Tab::All }
+        Self {
+            tab: Tab::All,
+            search: String::new(),
+        }
     }
 
     fn data(&self) -> Source<Self::Data> {
@@ -96,8 +110,26 @@ impl Widget for Reviews {
             return figure("Reviews", pulls.len(), "", note).press(Msg::OpenAll);
         }
         let wide = size.is_wide();
-        let shown = pulls.iter().filter(|pull| !wide || self.tab.has(pull));
-        let lines = list(shown.map(|pull| line(pull, wide)), "Nothing to review");
+        let short = size.rows < 4;
+        let shown = pulls
+            .iter()
+            .filter(|pull| (!wide || self.tab.has(pull)) && (short || self.finds(pull)));
+        let nothing = if short || self.search.is_empty() {
+            "Nothing to review"
+        } else {
+            "Nothing found"
+        };
+        let lines = list(shown.map(|pull| line(pull, wide)), nothing);
+        let search = if self.search.is_empty() {
+            field("Search", Msg::Search).grow()
+        } else {
+            row![
+                text(&self.search).grow(),
+                button(Icon::X, "", Msg::Search(String::new())),
+            ]
+            .align(Align::Center)
+            .grow()
+        };
         let corner = if wide {
             let named = [
                 ("All", Tab::All),
@@ -110,11 +142,20 @@ impl Widget for Reviews {
         } else {
             text(pulls.len()).quiet().into_part()
         };
-        col![
-            row![text("Reviews").label(), spacer(), corner].align(Align::Center),
-            lines.grow(),
-        ]
-        .into()
+        let title = text("Reviews").label();
+        if wide {
+            return col![
+                row![title, search, corner].align(Align::Center),
+                lines.grow(),
+            ]
+            .into();
+        }
+        let top = row![title, spacer(), corner].align(Align::Center);
+        if short {
+            col![top, lines.grow()].into()
+        } else {
+            col![top, row![search], lines.grow()].into()
+        }
     }
 
     fn act(&mut self, message: Msg, _: &Self::Data, cx: &mut Cx<Msg>) {
@@ -122,15 +163,18 @@ impl Widget for Reviews {
             Msg::Show(tab) => self.tab = tab,
             Msg::Open(url) => cx.open(&url),
             Msg::OpenAll => cx.open("https://github.com/pulls/review-requested"),
+            Msg::Search(text) => self.search = text,
         }
     }
 
     fn facts(&self, (pulls, now): &Self::Data) -> impl Serialize {
+        let pulls: Vec<_> = pulls.iter().filter(|pull| self.finds(pull)).collect();
         let updated = pulls.iter().filter(|pull| Tab::Updated.has(pull)).count();
         Facts {
             now: now.unix,
             asked: pulls.len() - updated,
             updated,
+            search: self.search.clone(),
             pulls,
         }
     }
