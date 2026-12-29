@@ -269,9 +269,10 @@ impl Shell {
             .update_for(&manifest.id)
             .filter(|_| self.tab == Tab::Installed)
             .map(|release| self.get_button("update", &release.listing, colors, cx));
-        let add = self
-            .button("add", "Add to desktop", colors.accent, colors.on_accent)
-            .on_click(cx.listener(|shell, _, _, cx| shell.add(cx)));
+        let add = (!is_placed).then(|| {
+            self.button("add", "Add to desktop", colors.accent, colors.on_accent)
+                .on_click(cx.listener(|shell, _, _, cx| shell.add(cx)))
+        });
         let parts = [
             ("Look", Part::Look),
             ("Settings", Part::Settings),
@@ -338,7 +339,7 @@ impl Shell {
                             .gap(px(8.))
                             .children(remove)
                             .children(update)
-                            .child(add),
+                            .children(add),
                     ),
             )
             .children(self.trouble(colors, cx))
