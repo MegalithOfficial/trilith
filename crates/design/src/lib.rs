@@ -473,15 +473,22 @@ impl Layer {
         self
     }
 
-    pub fn at(mut self, x: f32, y: f32) -> Self {
-        self.wire.pose.at = wire::Point { x, y };
-        self
+    /// The poses it goes to, such as with [`hover`](Self::hover), move along.
+    pub fn at(self, x: f32, y: f32) -> Self {
+        let now = self.wire.pose.at;
+        self.by(x - now.x, y - now.y)
     }
 
     /// Moves it from where it is.
     pub fn by(mut self, x: f32, y: f32) -> Self {
-        self.wire.pose.at.x += x;
-        self.wire.pose.at.y += y;
+        let layer = &mut self.wire;
+        let others = [&mut layer.enter, &mut layer.hover, &mut layer.held];
+        let others = others.into_iter().flatten();
+        let cycle = layer.cycle.as_mut().map(|cycle| &mut cycle.to);
+        for pose in others.chain(cycle).chain([&mut layer.pose]) {
+            pose.at.x += x;
+            pose.at.y += y;
+        }
         self
     }
 
@@ -861,4 +868,16 @@ macro_rules! design {
     $crate::bindings::export_design!(Component with_types_in $crate::bindings);
         };
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn other_poses_move_along() {
+        let layer = circle(5.).hover(|to| to.by(3., 0.)).at(40., 20.);
+        let hover = layer.wire.hover.unwrap().at;
+        assert_eq!((hover.x, hover.y), (43., 20.));
+    }
 }
