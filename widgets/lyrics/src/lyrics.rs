@@ -214,11 +214,14 @@ impl Lyrics {
     }
 }
 
+/// Short enough for a word to light up as a whole, but not suddenly.
+const LIGHTING: u32 = 120;
+
 /// How far a line has been sung, in bytes.
 #[derive(Clone, Copy, Default, PartialEq, Debug, Serialize)]
 pub struct Sung {
     pub until: usize,
-    /// Where the word that is being sung ends, and how long it takes.
+    /// Where the word that is being sung ends, and how long it lights up.
     pub word: usize,
     pub milliseconds: u32,
 }
@@ -246,7 +249,7 @@ impl Line {
         Sung {
             until: now.checked_sub(1).map_or(0, |last| self.words[last].1),
             word,
-            milliseconds: (length * 1000.) as u32,
+            milliseconds: LIGHTING,
         }
     }
 }
@@ -308,10 +311,8 @@ lines:
         let line = &lyrics.lines[1];
         let sung = line.sung(27.2);
         assert_eq!((sung.until, &line.text[..sung.word]), (0, "I've "));
-        assert!((399..=400).contains(&sung.milliseconds));
         let sung = line.sung(27.6);
         assert_eq!((sung.until, sung.word), (5, line.text.len()));
-        assert!((499..=500).contains(&sung.milliseconds));
         assert_eq!(line.sung(28.1).until, line.text.len());
         assert_eq!(lyrics.next_after(27.2), Some(27.5));
         assert_eq!(lyrics.next_after(60.), None);
