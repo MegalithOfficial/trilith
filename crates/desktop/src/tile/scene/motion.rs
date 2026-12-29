@@ -5,6 +5,8 @@ pub(super) struct Moving {
     /// x, y, turn, scale, opacity and how much of the stroke is drawn.
     pub(super) values: [SpringState; 6],
     pub(super) began: f64,
+    /// How far the cycle had moved it, if it had one.
+    pub(super) cycled: Option<[f32; 6]>,
 }
 
 pub(super) const STILL: [f32; 6] = [0.05, 0.05, 0.0002, 0.001, 0.004, 0.0005];
@@ -21,6 +23,34 @@ pub(super) fn numbers(pose: &Pose, layer: &Layer) -> [f32; 6] {
     ]
 }
 
+/// Whether it fades out before its edge.
+fn is_soft(layer: &Layer) -> bool {
+    let Some(Paint::Gradient(gradient)) = &layer.fill else {
+        return false;
+    };
+    let last = gradient.stops.last();
+    gradient.spread == Spread::Radial
+        && layer.outline.is_none()
+        && last.is_some_and(|stop| stop.at <= 1. && stop.color & 0xff == 0)
+}
+
+/// How many pixels a cycle moves the edge of a layer in a second, at most.
+pub(super) fn pace(by: &[f32; 6], cycle: &wire::Cycle, layer: &Layer) -> f32 {
+    let [x, y, turn, scale, opacity, drawn] = by.map(f32::abs);
+    let reach = match &layer.content {
+        Content::Block(block) => block.width.max(block.height),
+        Content::Image(image) => image.block.width.max(image.block.height),
+        // Their size isn't known here.
+        _ => 400.,
+    };
+    let way = x.hypot(y) + reach * (turn * TAU + scale) + 128. * opacity + reach * 4. * drawn;
+    // Without an edge to follow, larger steps look just as smooth.
+    let way = if is_soft(layer) { way / 5. } else { way };
+    let back = if cycle.back { 2. } else { 1. };
+    let smooth = if cycle.smooth { 1.5 } else { 1. };
+    way * back * smooth / cycle.seconds.max(0.01)
+}
+
 impl Moving {
     pub(super) fn at(values: [f32; 6], began: f64) -> Self {
         Self {
@@ -29,7 +59,22 @@ impl Moving {
                 velocity: 0.,
             }),
             began,
+            cycled: None,
         }
+    }
+
+    /// Where the cycle has moved it. When a cycle starts or ends, the layer
+    /// glides there from where it was.
+    pub(super) fn cycle(&mut self, now: Option<[f32; 6]>) -> [f32; 6] {
+        let by = now.unwrap_or_default();
+        if now.is_some() != self.cycled.is_some() {
+            let before = self.cycled.unwrap_or_default();
+            for (index, value) in self.values.iter_mut().enumerate() {
+                value.position += before[index] - by[index];
+            }
+        }
+        self.cycled = now;
+        by
     }
 
     pub(super) fn step(&mut self, mut target: [f32; 6], motion: Motion, seconds: f32) -> bool {

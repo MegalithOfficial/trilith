@@ -10,7 +10,7 @@ use gpui::{
     AnyElement, App, Background, Bounds, BoxShadow, Corners, Entity, FillRule, FontFallbacks,
     FontStyle, FontWeight, Hsla, Image as Encoded, ImageFormat, LineCap, LineJoin, PathBuilder,
     PathStyle, Pixels, Point, RenderImage, Rgba, ShapedLine, SharedString, SpringConfig,
-    SpringState, StrokeOptions, TextRun, Window, canvas, div, font, linear_color_stop,
+    SpringState, StrokeOptions, Task, TextRun, Window, canvas, div, font, linear_color_stop,
     linear_gradient, point, prelude::*, px, size, solid_background,
 };
 use icon::icon;
@@ -23,7 +23,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 use text::*;
 use trilith_runtime::scene::{
@@ -34,6 +34,13 @@ use trilith_runtime::scene::{
 pub use files::Files;
 
 pub type Tell = Rc<dyn Fn(&[u8], Option<&str>, &mut App)>;
+
+/// Slow cycles are only drawn again once something has moved this many pixels.
+const STEP: f32 = 0.5;
+/// In seconds. Slower than this looks like stuttering.
+const LONGEST_NAP: f32 = 1. / 15.;
+/// Shorter ones are left to the screen's own rhythm.
+const SHORTEST_NAP: Duration = Duration::from_millis(20);
 
 pub struct Stage {
     files: Rc<Files>,
@@ -48,6 +55,7 @@ pub struct Stage {
     gradients: HashMap<u64, (Arc<RenderImage>, bool)>,
     fields: HashMap<String, Entity<TextInput>>,
     scrolled: HashMap<String, f32>,
+    nap: Option<Task<()>>,
 }
 
 impl Stage {
@@ -64,6 +72,7 @@ impl Stage {
             gradients: HashMap::new(),
             fields: HashMap::new(),
             scrolled: HashMap::new(),
+            nap: None,
         }
     }
 
@@ -105,20 +114,20 @@ impl Stage {
         keys: &[String],
         scale: f32,
         now: Instant,
-    ) -> (Vec<Placed>, bool) {
+    ) -> (Vec<Placed>, Option<Duration>) {
         /* The clock stops while nothing moves, so the time since the last frame
         can be long. */
-        let seconds = self
-            .last
-            .map_or(0., |last| (now - last).as_secs_f32().min(1. / 30.))
-            * self.speed;
-        self.clock += f64::from(seconds);
+        let passed = self.last.map_or(0., |last| (now - last).as_secs_f32());
+        self.clock += f64::from(passed.min(2. * LONGEST_NAP) * self.speed);
+        let seconds = passed.min(1. / 30.) * self.speed;
         let clock = self.clock;
         let start = Placed {
             scale,
             ..Placed::START
         };
         let mut busy = false;
+        // How many pixels the fastest cycle moves in a second.
+        let mut fastest = 0f32;
         let mut placed: Vec<Placed> = Vec::with_capacity(scene.layers.len());
         for (layer, key) in scene.layers.iter().zip(keys) {
             let motion = layer.motion.unwrap_or(Motion {
@@ -132,6 +141,7 @@ impl Stage {
                 _ => &layer.pose,
             };
             let target = numbers(target, layer);
+            let is_new = !self.moving.contains_key(key);
             let moving = self.moving.entry(key.clone()).or_insert_with(|| {
                 let from = layer.enter.as_ref().unwrap_or(&layer.pose);
                 Moving::at(numbers(from, layer), clock)
@@ -141,9 +151,7 @@ impl Stage {
             } else {
                 busy |= moving.step(target, motion, seconds);
             }
-            let mut values = moving.values.map(|value| value.position);
-            if let Some(cycle) = &layer.cycle {
-                busy = true;
+            let cycled = layer.cycle.as_ref().map(|cycle| {
                 let time = clock / f64::from(cycle.seconds) + f64::from(cycle.phase);
                 let mut part = time.fract() as f32;
                 if cycle.back {
@@ -153,10 +161,15 @@ impl Stage {
                     part = part * part * (3. - 2. * part);
                 }
                 let (from, to) = (numbers(&layer.pose, layer), numbers(&cycle.to, layer));
-                for (index, value) in values.iter_mut().enumerate() {
-                    *value += (to[index] - from[index]) * part;
-                }
+                let by: [f32; 6] = std::array::from_fn(|index| to[index] - from[index]);
+                fastest = fastest.max(pace(&by, cycle, layer) * scale * self.speed);
+                by.map(|by| by * part)
+            });
+            if is_new {
+                moving.cycled = cycled;
             }
+            let by = moving.cycle(cycled);
+            let values = std::array::from_fn(|index| moving.values[index].position + by[index]);
             let parent = layer.parent.map_or(start, |parent| placed[parent as usize]);
             let mut place = parent.inside(values);
             if let Some(clip) = &layer.clip {
@@ -167,8 +180,15 @@ impl Stage {
             placed.push(place);
         }
         self.moving.retain(|key, _| keys.contains(key));
-        self.last = busy.then_some(now);
-        (placed, busy)
+        let wait = if busy {
+            Some(Duration::ZERO)
+        } else if fastest > 0. {
+            Some(Duration::from_secs_f32((STEP / fastest).min(LONGEST_NAP)))
+        } else {
+            None
+        };
+        self.last = wait.map(|_| now);
+        (placed, wait)
     }
 
     pub fn draw(
@@ -181,12 +201,20 @@ impl Stage {
         cx: &mut App,
     ) -> AnyElement {
         let keys = Self::keys(scene);
-        let (placed, busy) = this.update(cx, |stage, _| {
+        let (placed, wait) = this.update(cx, |stage, _| {
             stage.advance(scene, &keys, scale, Instant::now())
         });
-        if busy {
-            window.request_animation_frame();
-        }
+        let nap = wait.and_then(|wait| {
+            if wait < SHORTEST_NAP {
+                window.request_animation_frame();
+                return None;
+            }
+            Some(window.spawn(cx, async move |cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = cx.update(|window, _| window.refresh());
+            }))
+        });
+        this.update(cx, |stage, _| stage.nap = nap);
         let files = this.read(cx).files.clone();
         let mut tile = div().relative().size_full();
         for (index, (layer, place)) in scene.layers.iter().zip(&placed).enumerate() {
@@ -611,6 +639,18 @@ mod tests {
         }
         assert!(most < 0.02, "it went {most} turns away");
         assert_eq!(hand.values[2].position, 1.);
+    }
+
+    #[test]
+    fn nothing_jumps_when_a_cycle_ends() {
+        let mut layer = moving(0.);
+        let at = |layer: &Moving, by: [f32; 6]| layer.values[0].position + by[0];
+        let by = layer.cycle(Some([30., 0., 0., 0., 0., 0.]));
+        assert_eq!(at(&layer, by), 0.);
+        let by = layer.cycle(Some([50., 0., 0., 0., 0., 0.]));
+        assert_eq!(at(&layer, by), 20.);
+        let by = layer.cycle(None);
+        assert_eq!(at(&layer, by), 20.);
     }
 
     #[test]
