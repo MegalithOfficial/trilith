@@ -15,7 +15,7 @@ Pick a style, drag them into place, or make your own.
 
 ## Features
 
-- **Ready to use.** Clock, calendar, weather, music, tasks, a focus timer, GitHub reviews and contributions, system load, disk space and local servers.
+- **Ready to use.** Clock, calendar, weather, music, lyrics, tasks, a focus timer, GitHub reviews and contributions, system load, disk space and local servers.
 - **Six styles.** Glass, Blocks, Ink, Paper, Terminal and Soft change the look of every widget at once.
 - **Your own style.** Start from any style, change its colors and shapes, and add your own fonts.
 - **Designs for single widgets.** Turn the clock into a station dial, your contributions into a garden, or the music player into a dog that runs while a song plays.

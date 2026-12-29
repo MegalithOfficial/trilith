@@ -1,0 +1,31 @@
+id = "lyrics"
+name = "Lyrics"
+about = "Sing along to what is playing."
+description = """
+The words of the song that is playing, in any player. They light up one by one
+or line by line, as far as somebody has timed them. The lyrics are from LRCLIB,
+which is sent the title and the artist."""
+version = "0.1"
+author = "Trilith"
+sizes = ["4x4", "4x2", "8x4"]
+
+[permissions]
+hosts = ["lrclib.net"]
+media = true
+
+[settings.prefer]
+label = "Prefer"
+note = "Songs that don't have it show the next best."
+default = "Word by word"
+choices = ["Word by word", "Line by line", "Not synced"]
+
+[settings.background]
+label = "Background"
+note = "Behind the lyrics in the Stage design."
+default = "Flowing colors"
+choices = ["Flowing colors", "Cover", "Plain"]
+
+[settings.earlier]
+label = "Show earlier"
+note = "In seconds. Below zero is later."
+default = 0

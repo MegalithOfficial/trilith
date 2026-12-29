@@ -1,0 +1,6 @@
+id = "stage"
+for = "lyrics"
+facts = 1
+name = "Stage"
+about = "Large lines that glide past, in front of the album cover."
+sizes = ["4x4", "8x4", "4x2"]
