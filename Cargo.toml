@@ -12,16 +12,16 @@ default-members = ["crates/desktop", "crates/icons", "crates/runtime"]
 resolver = "3"
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "GPL-3.0-only"
 rust-version = "1.95"
 repository = "https://github.com/MegalithOfficial/trilith"
 
 [workspace.dependencies]
-trilith = { version = "0.2.0", path = "crates/sdk" }
-trilith-icons = { version = "0.2.0", path = "crates/icons" }
-trilith-design = { version = "0.2.0", path = "crates/design" }
+trilith = { version = "0.3.0", path = "crates/sdk" }
+trilith-icons = { version = "0.3.0", path = "crates/icons" }
+trilith-design = { version = "0.3.0", path = "crates/design" }
 trilith-runtime = { path = "crates/runtime" }
 
 anyhow = "1.0.104"
