@@ -86,20 +86,6 @@ fn pixels(rows: &[&str], ink: &str) -> Layer {
     group(runs)
 }
 
-/// Shows a picture for a quarter of each stride. A very wide window rushes past
-/// while the picture inside stays where it is.
-fn flash(picture: Layer, index: usize) -> Layer {
-    const WINDOW: f32 = 20000.;
-    let phase = 1. - index as f32 / 4.;
-    let picture = group([picture])
-        .repeat(STRIDE, |to| to.by(4. * WINDOW, 0.))
-        .phase(phase);
-    group([picture])
-        .clip(0., -PIXEL, WINDOW, 5. * PIXEL)
-        .repeat(STRIDE, |to| to.by(-4. * WINDOW, 0.))
-        .phase(phase)
-}
-
 fn draw(track: Option<Track>, place: &Place) -> Scene {
     let (w, h) = (place.width, place.height);
     let ink = if place.dark { "#ffffff" } else { "#17151c" };
@@ -108,17 +94,21 @@ fn draw(track: Option<Track>, place: &Place) -> Scene {
     let (left, top) = (w * 0.5 - 8.5 * PIXEL, ground - 11. * PIXEL);
 
     let dog = if runs {
-        let legs = LEGS.iter().enumerate();
-        let legs = legs.map(|(index, rows)| flash(pixels(rows, ink), index));
-        group([
-            pixels(&RUNNING, ink),
-            group(legs).at(0., RUNNING.len() as f32 * PIXEL),
-        ])
-        .name("running")
-        .at(left, top - 4.)
-        // Twice in a stride no paw is on the ground.
-        .sway(STRIDE / 2., |to| to.by(0., 4.))
-        .phase(0.75)
+        // The pictures are next to each other, and pass a window one by one.
+        let width = 20. * PIXEL;
+        let pictures = LEGS.iter().enumerate().map(|(index, legs)| {
+            let legs = pixels(legs, ink).at(0., RUNNING.len() as f32 * PIXEL);
+            // In every other one no paw is on the ground.
+            let up = if index % 2 == 0 { -4. } else { 0. };
+            group([pixels(&RUNNING, ink), legs]).at(index as f32 * width, up)
+        });
+        let film = group(pictures)
+            .repeat(STRIDE, |to| to.by(-4. * width, 0.))
+            .steps(4);
+        group([film])
+            .clip(-PIXEL, -PIXEL, width - PIXEL, 12. * PIXEL)
+            .name("running")
+            .at(left, top)
     } else {
         pixels(&SITTING, ink).name("sitting").at(left, top)
     };
@@ -131,7 +121,8 @@ fn draw(track: Option<Track>, place: &Place) -> Scene {
                 .fill(ink)
                 .at((index as f32 + at) * gap, ground + down);
             if runs {
-                stone.repeat(1.1, |to| to.by(-gap, 0.))
+                // They jump whenever the dog does.
+                stone.repeat(2.5 * STRIDE, |to| to.by(-gap, 0.)).steps(10)
             } else {
                 stone
             }
