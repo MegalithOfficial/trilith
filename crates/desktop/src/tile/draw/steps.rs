@@ -50,7 +50,7 @@ pub(super) fn arc(level: f32, scale: f32, fill: Hsla, track: Hsla) -> impl IntoE
 
 impl Draw<'_> {
     pub(super) fn steps(&mut self, steps: &Steps) -> AnyElement {
-        let (accent, track) = (self.accent(), self.track());
+        let (accent, track) = (self.accent(), self.well());
         let done = match steps.kind {
             StepsKind::Ruler | StepsKind::Dial => self.ink().opacity(0.62),
             StepsKind::Blocks | StepsKind::Dots => accent,
@@ -159,7 +159,7 @@ impl Draw<'_> {
                     .w_full()
                     .h(px(height))
                     .rounded(radius)
-                    .bg(self.track())
+                    .bg(self.well())
                     .child(stretch)
                     .children(point),
             )

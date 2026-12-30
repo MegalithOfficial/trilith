@@ -162,7 +162,7 @@ impl Draw<'_> {
         let radius = px(self.style.item.radius.min(round / 2.));
         let (ink, quiet, accent, on_accent) =
             (self.ink(), self.quiet(), self.accent(), self.on_accent());
-        let band = self.track().opacity(0.7);
+        let band = self.well().opacity(0.7);
         let is_here = today > 0 && today <= days;
 
         let cell = || {

@@ -27,6 +27,13 @@ impl Draw<'_> {
         if kind.fit {
             let size = self.fit(&lit.content, kind, window);
             element = element.text_size(px(size)).line_height(px(kind.line(size)));
+        } else if text.role == Role::Label && text.align == Align::Center {
+            // A little smaller rather than cut off. Its line stays as tall, next
+            // to others that fit.
+            const SMALLEST: f32 = 0.85;
+            let wide = self.measure(&lit.content, kind, kind.size, window).ceil();
+            let share = (self.room.width / wide.max(1.)).clamp(SMALLEST, 1.);
+            element = element.text_size(px(kind.size * share));
         }
         element = match text.align {
             Align::Start => element,

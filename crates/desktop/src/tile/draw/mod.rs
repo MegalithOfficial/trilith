@@ -120,8 +120,8 @@ impl Draw<'_> {
         self.style.colors.accent.on(&self.around)
     }
 
-    /// Behind buttons and text fields. Some styles have a solid track, on which
-    /// they couldn't be read.
+    /// Behind buttons, text fields and anything partly full. Some styles have a
+    /// solid track, on which it couldn't be seen.
     fn well(&self) -> Hsla {
         let track = self.track();
         if track.a < 1. {
@@ -436,7 +436,7 @@ impl Draw<'_> {
                 self.captioned(level, amount)
             }
             Part::Ring(amount) => {
-                let (fill, track) = (self.fill(amount.tone), self.track());
+                let (fill, track) = (self.fill(amount.tone), self.well());
                 let scale = self.scale;
                 let ring = match node.grow {
                     true => div().size_full().flex_1().min_h_0(),
