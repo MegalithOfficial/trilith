@@ -21,6 +21,7 @@ struct Reading {
 
 struct System {
     shown: Meter,
+    in_bars: bool,
     /// Of the one that is shown, the newest last.
     history: VecDeque<f32>,
 }
@@ -119,6 +120,7 @@ impl Widget for System {
         let meter = Meter::ALL.into_iter().find(|meter| meter.name() == shown);
         Self {
             shown: meter.unwrap_or(Meter::Processor),
+            in_bars: settings.text("layout") == "Bars",
             history: VecDeque::new(),
         }
     }
@@ -140,22 +142,39 @@ impl Widget for System {
         if size.is_small() {
             return self.small(load);
         }
-        let meters = Meter::ALL.map(|meter| {
-            let reading = meter.read(load);
-            let is_full = reading.level > meter.most();
-            let ring = ring(reading.level).tone(if is_full { Tone::Warning } else { Tone::Active });
-            col![
-                stack![ring.grow(), middle(icon(meter.icon()).title())].grow(),
-                col![
-                    text(meter.name()).label().align(Align::Center),
-                    text(reading.value).quiet().align(Align::Center),
-                ]
-                .tight(),
-            ]
-            .grow()
-        });
-        row(meters.into()).into()
+        if self.in_bars {
+            list(Meter::ALL.map(|meter| bar(meter, load)), "").into()
+        } else {
+            row(Meter::ALL.map(|meter| gauge(meter, load)).into()).into()
+        }
     }
+}
+
+fn bar(meter: Meter, load: &Load) -> Item<()> {
+    let reading = meter.read(load);
+    item(meter.name())
+        .value(reading.value)
+        .level(reading.level)
+        .warn_if(reading.level > meter.most())
+}
+
+fn gauge(meter: Meter, load: &Load) -> Part<()> {
+    let reading = meter.read(load);
+    let tone = if reading.level > meter.most() {
+        Tone::Warning
+    } else {
+        Tone::Active
+    };
+    let ring = ring(reading.level).tone(tone);
+    col![
+        stack![ring.grow(), middle(icon(meter.icon()).title())].grow(),
+        col![
+            text(meter.name()).label().align(Align::Center),
+            text(reading.value).quiet().align(Align::Center),
+        ]
+        .tight(),
+    ]
+    .grow()
 }
 
 trilith::widget!(System);

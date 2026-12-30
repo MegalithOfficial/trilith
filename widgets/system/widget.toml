@@ -16,3 +16,9 @@ label = "Show"
 note = "In the small size, which has room for one."
 default = "Processor"
 choices = ["Processor", "Graphics", "Memory", "Swap"]
+
+[settings.layout]
+label = "Layout"
+note = "In the wide size, which shows all of them."
+default = "Rings"
+choices = ["Rings", "Bars"]
