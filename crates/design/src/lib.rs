@@ -801,7 +801,18 @@ impl Layer {
     /// so that many layers don't move in step.
     pub fn phase(mut self, phase: f32) -> Self {
         if let Some(cycle) = &mut self.wire.cycle {
-            cycle.phase = phase;
+            let steps = (cycle.phase / 1000.).floor();
+            cycle.phase = steps * 1000. + phase.rem_euclid(1.);
+        }
+        self
+    }
+
+    /// Makes a [`repeat`](Self::repeat) or [`sway`](Self::sway) jump this many
+    /// times instead of moving evenly, as in old games. It is drawn only when it
+    /// jumps, which saves a lot of work.
+    pub fn steps(mut self, steps: u32) -> Self {
+        if let Some(cycle) = &mut self.wire.cycle {
+            cycle.phase = steps.min(1000) as f32 * 1000. + cycle.phase % 1000.;
         }
         self
     }

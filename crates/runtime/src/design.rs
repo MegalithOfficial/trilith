@@ -291,7 +291,10 @@ fn check(scene: &mut Scene) -> Result<()> {
             pose(&mut cycle.to);
             number(&mut cycle.seconds);
             cycle.seconds = cycle.seconds.max(0.1);
-            part(&mut cycle.phase);
+            let steps = (cycle.phase / 1000.).floor().clamp(0., 1000.);
+            let mut phase = cycle.phase - steps * 1000.;
+            part(&mut phase);
+            cycle.phase = steps * 1000. + phase;
         }
     }
     Ok(())

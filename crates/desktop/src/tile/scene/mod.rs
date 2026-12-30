@@ -133,6 +133,8 @@ impl Stage {
         let mut busy = false;
         // How many pixels the fastest cycle moves in a second.
         let mut fastest = 0f32;
+        // The seconds until the next one that moves in steps does.
+        let mut jump = f32::INFINITY;
         let mut placed: Vec<Placed> = Vec::with_capacity(scene.layers.len());
         for (layer, key) in scene.layers.iter().zip(keys) {
             let motion = layer.motion.unwrap_or(Motion {
@@ -157,8 +159,16 @@ impl Stage {
                 busy |= moving.step(target, motion, seconds);
             }
             let cycled = layer.cycle.as_ref().map(|cycle| {
-                let time = clock / f64::from(cycle.seconds) + f64::from(cycle.phase);
+                let (steps, phase) = ((cycle.phase / 1000.).floor(), cycle.phase % 1000.);
+                let time = clock / f64::from(cycle.seconds) + f64::from(phase);
                 let mut part = time.fract() as f32;
+                if steps > 0. {
+                    let left = 1. - (part * steps).fract();
+                    let seconds = left * cycle.seconds / steps / self.speed;
+                    // A bit later, or it would still be before the jump.
+                    jump = jump.min(seconds + 0.001);
+                    part = (part * steps).floor() / steps;
+                }
                 if cycle.back {
                     part = 1. - (2. * part - 1.).abs();
                 }
@@ -167,7 +177,9 @@ impl Stage {
                 }
                 let (from, to) = (numbers(&layer.pose, layer), numbers(&cycle.to, layer));
                 let by: [f32; 6] = std::array::from_fn(|index| to[index] - from[index]);
-                fastest = fastest.max(pace(&by, cycle, layer) * scale * self.speed);
+                if steps == 0. {
+                    fastest = fastest.max(pace(&by, cycle, layer) * scale * self.speed);
+                }
                 by.map(|by| by * part)
             });
             if is_new {
@@ -191,8 +203,13 @@ impl Stage {
         self.moving.retain(|key, _| keys.contains(key));
         let wait = if busy {
             Some(Duration::ZERO)
-        } else if fastest > 0. {
-            Some(Duration::from_secs_f32((STEP / fastest).min(LONGEST_NAP)))
+        } else if fastest > 0. || jump.is_finite() {
+            let even = if fastest > 0. {
+                (STEP / fastest).min(LONGEST_NAP)
+            } else {
+                2. * LONGEST_NAP
+            };
+            Some(Duration::from_secs_f32(even.min(jump)))
         } else {
             None
         };
