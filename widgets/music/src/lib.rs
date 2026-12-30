@@ -66,11 +66,10 @@ impl Widget for Music {
             cover.rest_if(!track.playing),
             col![
                 names,
-                spacer(),
                 row![spacer(), buttons, spacer()],
-                spacer(),
                 col![progress, times].tight(),
             ]
+            .spread()
             .grow(),
         ]
         .loose()
