@@ -47,6 +47,7 @@ struct Singer {
     background: Background,
     cover: Option<u64>,
     colors: Vec<String>,
+    at_once: bool,
     earlier: f32,
     song: Song,
     words: Words,
@@ -150,7 +151,7 @@ impl Singer {
 
     fn sung(&self, line: &Line) -> Sung {
         let mut sung = line.sung(self.time());
-        if !self.playing {
+        if self.at_once || !self.playing {
             sung.until = sung.word;
         }
         sung
@@ -229,6 +230,7 @@ impl Widget for Singer {
             },
             cover: None,
             colors: Vec::new(),
+            at_once: settings.toggle("at_once"),
             earlier: settings.number("earlier") as f32,
             song: Song::default(),
             words: Words::default(),

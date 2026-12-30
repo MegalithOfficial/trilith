@@ -25,6 +25,11 @@ note = "Behind the lyrics in the Stage design."
 default = "Flowing colors"
 choices = ["Flowing colors", "Cover", "Plain"]
 
+[settings.at_once]
+label = "Light up words at once"
+note = "Otherwise the light runs quickly through each word."
+default = false
+
 [settings.earlier]
 label = "Show earlier"
 note = "If the words come too late. Below zero is later."
