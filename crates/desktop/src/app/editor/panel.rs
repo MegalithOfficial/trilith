@@ -4,6 +4,7 @@ use crate::{
     ui::{
         assets,
         drag::{self, Step},
+        round,
     },
 };
 use gpui::{
@@ -38,7 +39,7 @@ pub(super) fn segments(colors: Colors) -> Div {
         .flex()
         .gap(px(2.))
         .p(px(3.))
-        .rounded(px(11.))
+        .rounded(px(round::CONTROL))
         .bg(colors.hover)
 }
 
@@ -51,7 +52,7 @@ pub(super) fn segment(name: &'static str, on: bool, colors: Colors) -> Stateful<
         .items_center()
         .justify_center()
         .px(px(11.))
-        .rounded(px(8.))
+        .rounded(px(round::inside(round::CONTROL, 3.)))
         .font_weight(FontWeight::MEDIUM)
         .when(on, |button| button.bg(colors.raised))
         .when(!on, |button| button.text_color(colors.quiet))
@@ -116,7 +117,7 @@ impl Editor {
             .flex_none()
             .flex()
             .flex_col()
-            .rounded(px(16.))
+            .rounded(px(round::PANEL))
             .bg(colors.panel)
             .p(px(12.))
             .child(segments(colors).flex_none().children(tabs))
@@ -138,7 +139,7 @@ impl Editor {
             div()
                 .mt(px(8.))
                 .p(px(11.))
-                .rounded(px(10.))
+                .rounded(px(round::CONTROL))
                 .bg(colors.hover)
                 .child("Text is hard to read on this background.")
                 .child(
@@ -241,7 +242,7 @@ impl Editor {
                     div()
                         .size(px(32.))
                         .flex_none()
-                        .rounded(px(9.))
+                        .rounded(px(round::CONTROL))
                         .bg(color)
                         .border_1()
                         .border_color(if open { colors.accent } else { colors.border }),
@@ -266,7 +267,7 @@ impl Editor {
                         .flex_none()
                         .px(px(8.))
                         .py(px(3.))
-                        .rounded(px(8.))
+                        .rounded(px(round::CONTROL))
                         .text_size(px(12.5))
                         .when(follows, |button| {
                             button.bg(colors.accent).text_color(colors.on_accent)
@@ -339,7 +340,13 @@ impl Editor {
             linear_color_stop(gpui::black(), 1.),
         );
         let pure = |hue: f32| Hsv(hue, 1., 1.).color(1.);
-        let layer = |back: Background| div().absolute().inset_0().rounded(px(10.)).bg(back);
+        let layer = |back: Background| {
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(round::CONTROL))
+                .bg(back)
+        };
         let rainbow = div().h(px(12.)).flex().children((0..HUES).map(|index| {
             let at = |index: usize| pure(index as f32 / HUES as f32);
             div()
@@ -409,7 +416,7 @@ impl Editor {
                     .flex()
                     .items_center()
                     .px(px(11.))
-                    .rounded(px(9.))
+                    .rounded(px(round::CONTROL))
                     .bg(colors.hover)
                     .child(self.hex.clone()),
             )
@@ -434,7 +441,7 @@ impl Editor {
                         .flex()
                         .items_center()
                         .px(px(10.))
-                        .rounded(px(8.))
+                        .rounded(px(round::CONTROL))
                         .when(on, |line| {
                             line.bg(colors.accent).text_color(colors.on_accent)
                         })
@@ -465,7 +472,7 @@ impl Editor {
                 .items_center()
                 .justify_between()
                 .px(px(10.))
-                .rounded(px(9.))
+                .rounded(px(round::CONTROL))
                 .when(on, |line| line.bg(colors.raised))
                 .when(!on, |line| line.hover(|style| style.bg(colors.hover)))
                 .on_click(cx.listener(move |editor, _, _, cx| {
@@ -512,7 +519,7 @@ impl Editor {
                 .items_center()
                 .justify_between()
                 .px(px(11.))
-                .rounded(px(9.))
+                .rounded(px(round::CONTROL))
                 .bg(colors.hover)
                 .on_click(cx.listener(|editor, _, _, cx| {
                     editor.choosing_font = !editor.choosing_font;
@@ -650,7 +657,7 @@ impl Editor {
                 .flex()
                 .flex_col()
                 .items_center()
-                .rounded(px(10.))
+                .rounded(px(round::CONTROL))
                 .border_2()
                 .border_color(if on { colors.accent } else { colors.hover })
                 .bg(colors.hover)
@@ -748,7 +755,7 @@ impl Editor {
             div()
                 .h(px(130.))
                 .p(px(12.))
-                .rounded(px(12.))
+                .rounded(px(round::CONTROL))
                 .bg(colors.hover)
                 .child(line)
                 .into_any_element(),

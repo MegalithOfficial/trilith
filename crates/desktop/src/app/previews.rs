@@ -51,6 +51,15 @@ impl Previews {
         (slot.x, slot.y, slot.size) = (0, 0, None);
         let entry = self.places.entry(place.clone()).or_default();
         entry.wanted = Some((slot, Some(usual.to_owned()), how));
+        if let (Some((made, _, before)), Some((wanted, ..))) = (&mut entry.made, &entry.wanted)
+            && made == wanted
+            && before.scale != how.scale
+        {
+            before.scale = how.scale;
+            for tile in [&entry.shown, &entry.next].into_iter().flatten() {
+                tile.update(cx, |tile, cx| tile.set_scale(how.scale, cx));
+            }
+        }
         if let Some(next) = entry.next.take_if(|next| next.read(cx).is_ready()) {
             entry.shown = Some(next);
         }
@@ -113,12 +122,7 @@ impl Previews {
             match looks::preview(slot, *how, cx) {
                 Ok(tile) => {
                     entry.problem = None;
-                    cx.observe(&tile, |shell, _, cx| {
-                        if shell.tab.has_widgets() {
-                            cx.notify();
-                        }
-                    })
-                    .detach();
+                    cx.observe(&tile, |_, _, cx| cx.notify()).detach();
                     entry.next = Some(tile);
                 }
                 Err(error) => {

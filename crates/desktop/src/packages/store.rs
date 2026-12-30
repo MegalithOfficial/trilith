@@ -238,10 +238,6 @@ impl Listing {
         self.repository.split('/').next().unwrap_or_default()
     }
 
-    pub fn page(&self) -> String {
-        page(&self.repository)
-    }
-
     pub fn origin(&self) -> Origin {
         Origin {
             repository: self.repository.clone(),

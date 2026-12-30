@@ -45,7 +45,7 @@ struct Turn {
 pub struct Tile {
     /// None in `trilith dev`.
     pub instance: Option<String>,
-    pub widget: Widget,
+    pub widget: Arc<Widget>,
     state: State,
     pub size: Size,
     pub style: Style,
@@ -59,9 +59,6 @@ pub struct Tile {
     opener: Option<Point<Pixels>>,
     pub stage: Entity<Stage>,
     pub icons: Icons,
-    speed: f32,
-    replays: usize,
-    moves: bool,
     glow: Rc<Glow>,
     _watching: Task<()>,
     mark: Option<Mark>,
@@ -69,6 +66,8 @@ pub struct Tile {
     rests: bool,
     /// Around it in its own window, for the shadow.
     pub room: f32,
+    /// Counts the styles and designs it has had.
+    pub dressed: usize,
 }
 
 impl Tile {
@@ -83,7 +82,7 @@ impl Tile {
         Self {
             instance: None,
             _watching: Self::watch(&widget, cx),
-            widget,
+            widget: widget.into(),
             state: State::Loading,
             size,
             style,
@@ -95,13 +94,75 @@ impl Tile {
             opener: None,
             stage: cx.new(|_| Stage::new(files)),
             icons: Icons::default(),
-            speed: 1.,
-            replays: 0,
-            moves: false,
             glow: Rc::default(),
             mark: None,
             rests: false,
             room: 0.,
+            dressed: 0,
+        }
+    }
+
+    /// Shows the same running widget somewhere else, once it is watched.
+    pub fn twin(of: &Entity<Self>, stays: bool, cx: &mut Context<Self>) -> Self {
+        let files = of.read(cx).stage.read(cx).files();
+        let stage = cx.new(|_| {
+            let mut stage = Stage::new(Files::default());
+            stage.use_files(files);
+            stage.rests = stays;
+            stage
+        });
+        let widget = of.read(cx).widget.clone();
+        let _watching = match stays {
+            true => Task::ready(()),
+            false => Self::watch(&widget, cx),
+        };
+        let of = of.read(cx);
+        Self {
+            instance: None,
+            widget,
+            state: of.state.clone(),
+            size: of.size,
+            style: of.style.clone(),
+            around: of.around,
+            scale: of.scale,
+            field: None,
+            pressed: None,
+            turn: None,
+            opener: None,
+            stage,
+            icons: of.icons.clone(),
+            glow: Rc::default(),
+            _watching,
+            mark: None,
+            rests: stays,
+            room: 0.,
+            dressed: of.dressed,
+        }
+    }
+
+    /// Looks like the other one again after that has changed.
+    pub fn follow(&mut self, other: &Entity<Self>, cx: &mut Context<Self>) {
+        let other = other.read(cx);
+        (self.size, self.around, self.dressed) = (other.size, other.around, other.dressed);
+        self.style = other.style.clone();
+        let stage = other.stage.clone();
+        let files = stage.read(cx).files();
+        self.stage.update(cx, |stage, _| stage.use_files(files));
+        cx.notify();
+    }
+
+    pub fn radius(&self) -> f32 {
+        let radius = match &self.state {
+            State::Drawn(scene) => scene.blur.unwrap_or(24.),
+            _ => self.style.tile.radius,
+        };
+        radius * self.scale
+    }
+
+    pub fn set_scale(&mut self, scale: f32, cx: &mut Context<Self>) {
+        if self.scale != scale {
+            self.scale = scale;
+            cx.notify();
         }
     }
 
@@ -124,28 +185,6 @@ impl Tile {
 
     pub fn is_ready(&self) -> bool {
         self.state != State::Loading
-    }
-
-    pub fn replay(&mut self, cx: &mut Context<Self>) {
-        self.replays += 1;
-        self.stage.update(cx, |stage, _| stage.replay());
-        cx.notify();
-    }
-
-    pub fn set_speed(&mut self, speed: f32, cx: &mut Context<Self>) {
-        if self.speed != speed {
-            self.speed = speed;
-            self.stage.update(cx, |stage, _| stage.speed = speed);
-            cx.notify();
-        }
-    }
-
-    pub fn moves(&self) -> bool {
-        match &self.state {
-            State::Drawn(scene) => Stage::moves(scene),
-            State::Showing(_) => self.moves,
-            _ => false,
-        }
     }
 
     pub fn problem(&self) -> Option<&str> {
@@ -195,7 +234,7 @@ impl Tile {
 
     pub fn replace(&mut self, widget: Widget, cx: &mut Context<Self>) {
         self._watching = Self::watch(&widget, cx);
-        self.widget = widget;
+        self.widget = widget.into();
     }
 
     /// Kept across redraws, or typing would lose focus. One that appears after a
@@ -269,10 +308,7 @@ impl Tile {
     /// Drawn on the inside, because the window ends where the tile does.
     fn ring(&self, mark: Mark, window: &Window) -> gpui::Div {
         let accent = crate::ui::Colors::of(window).accent;
-        let radius = match &self.state {
-            State::Drawn(scene) => scene.blur.unwrap_or(24.),
-            _ => self.style.tile.radius,
-        };
+        let radius = self.radius();
         let line = |inset: f32, width: f32| {
             div()
                 .absolute()
@@ -298,7 +334,9 @@ impl Tile {
                         Some(_) => WindowBackgroundAppearance::Blurred,
                         None => WindowBackgroundAppearance::Transparent,
                     });
-                    window.set_client_corner_radii(Corners::all(px(scene.blur.unwrap_or(0.))));
+                    window.set_client_corner_radii(Corners::all(px(
+                        scene.blur.unwrap_or(0.) * self.scale
+                    )));
                 }
                 let tell: scene::Tell = Rc::new(move |message, text, cx| {
                     let _ = this.update(cx, |this, _| this.widget.tell(message, text));
@@ -322,11 +360,11 @@ impl Tile {
             } else {
                 WindowBackgroundAppearance::Transparent
             });
-            window.set_client_corner_radii(Corners::all(px(self.style.tile.radius)));
+            window.set_client_corner_radii(Corners::all(px(self.style.tile.radius * self.scale)));
         }
         let field = self.field(&tree, window, cx);
         let share = self.turn.as_ref().map(|turn| {
-            let share = turn.since.elapsed().as_secs_f32() * self.speed / TURN;
+            let share = turn.since.elapsed().as_secs_f32() / TURN;
             if cx.reduce_motion() { 1. } else { share }
         });
         if share.is_some_and(|share| share >= 1.) {
@@ -357,11 +395,8 @@ impl Tile {
             icons: &self.icons,
             glow: &self.glow,
             field: field.map(|field| field.into_any_element()),
-            // GPUI restarts an animation when its id changes.
-            next: self.replays * 10_000,
-            speed: self.speed,
-            grows: self.replays > 0,
-            moves: false,
+            next: 0,
+            grows: false,
             beside: 0.,
             turn: self
                 .turn
@@ -375,7 +410,6 @@ impl Tile {
             passing: None,
         };
         let tile = draw.tile(&tree, window);
-        self.moves = draw.moves;
         if !self.rests {
             self.glow.finish(window, cx);
         }

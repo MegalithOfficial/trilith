@@ -36,15 +36,16 @@ struct Release {
     tag_name: String,
 }
 
-/// Asks GitHub at most once a day.
-pub fn newer() -> Result<Option<Version>> {
+/// Asks GitHub at most once a day, unless it has to be `fresh`.
+pub fn newer(fresh: bool) -> Result<Option<Version>> {
     let note = state().join("latest-version");
-    let known = std::fs::metadata(&note)
-        .and_then(|about| about.modified())
-        .is_ok_and(|when| when.elapsed().is_ok_and(|age| age < FRESH))
-        .then(|| std::fs::read_to_string(&note).ok())
-        .flatten()
-        .and_then(|text| Version::parse(&text));
+    let known = (!fresh
+        && std::fs::metadata(&note)
+            .and_then(|about| about.modified())
+            .is_ok_and(|when| when.elapsed().is_ok_and(|age| age < FRESH)))
+    .then(|| std::fs::read_to_string(&note).ok())
+    .flatten()
+    .and_then(|text| Version::parse(&text));
     let latest = match known {
         Some(latest) => latest,
         None => {

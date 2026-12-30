@@ -139,6 +139,9 @@ impl Arrange {
             &[]
         };
         let [_, _, full_width, full_height] = frame(&area);
+        let radius = open.tile.read(cx).radius();
+        // Its shadow has to reach past it otherwise.
+        let is_resizing = width != full_width || height != full_height;
         let tile = open.tile.clone();
         let press = instance.clone();
         let origin = self.origin;
@@ -152,12 +155,15 @@ impl Arrange {
                 .h(px(height))
                 .occlude()
                 .child(
-                    div().size_full().overflow_hidden().child(
-                        div()
-                            .w(px(full_width))
-                            .h(px(full_height))
-                            .child(tile.clone()),
-                    ),
+                    div()
+                        .size_full()
+                        .when(is_resizing, |clip| clip.overflow_hidden())
+                        .child(
+                            div()
+                                .w(px(full_width))
+                                .h(px(full_height))
+                                .child(tile.clone()),
+                        ),
                 )
                 .child(
                     div()
@@ -185,16 +191,16 @@ impl Arrange {
                     let frame = |inset: f32| div().absolute().inset(px(inset)).border_1();
                     widget.child(if active || chosen {
                         frame(-5.)
-                            .rounded(px(12.))
+                            .rounded(px(round::around(radius, 5.)))
                             .border_2()
                             .border_color(colors.accent)
                     } else {
                         frame(-6.)
-                            .rounded(px(13.))
+                            .rounded(px(round::around(radius, 6.)))
                             .border_color(gpui::black().opacity(0.35))
                             .child(
                                 frame(0.)
-                                    .rounded(px(12.))
+                                    .rounded(px(round::around(radius, 5.)))
                                     .border_color(gpui::white().opacity(0.6)),
                             )
                     })

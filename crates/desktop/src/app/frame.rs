@@ -1,11 +1,42 @@
-use crate::ui::Colors;
+use crate::ui::{Colors, round};
 use gpui::{
     AnyElement, Bounds, BoxShadow, CursorStyle, Decorations, HitboxBehavior, MouseButton, Pixels,
     Point, ResizeEdge, Size, Window, black, canvas, div, point, prelude::*, px,
 };
 
 const SHADOW: Pixels = px(16.);
-pub const RADIUS: Pixels = px(14.);
+const RADIUS: Pixels = px(round::WINDOW);
+const BORDER: Pixels = px(1.);
+
+/// Of the corners inside the border of the window.
+pub fn radius(window: &Window) -> Pixels {
+    match window.window_decorations() {
+        Decorations::Client { tiling } if !tiling.is_tiled() => RADIUS - BORDER,
+        _ => px(0.),
+    }
+}
+
+pub fn corner(window: &Window) -> Point<Pixels> {
+    match window.window_decorations() {
+        Decorations::Client { tiling } if !tiling.is_tiled() => {
+            point(SHADOW + BORDER, SHADOW + BORDER)
+        }
+        _ => Point::default(),
+    }
+}
+
+/// The room for what is in the window.
+pub fn room(window: &Window) -> (f32, f32) {
+    let around = match window.window_decorations() {
+        Decorations::Client { tiling } if !tiling.is_tiled() => 2. * f32::from(SHADOW + BORDER),
+        _ => 0.,
+    };
+    let size = window.viewport_size();
+    (
+        f32::from(size.width) - around,
+        f32::from(size.height) - around,
+    )
+}
 
 pub fn frame(content: impl IntoElement, colors: Colors, window: &mut Window) -> AnyElement {
     let body = div()

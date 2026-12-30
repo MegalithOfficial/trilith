@@ -40,9 +40,7 @@ pub struct Draw<'a> {
     pub glow: &'a Glow,
     pub field: Option<AnyElement>,
     pub next: usize,
-    pub speed: f32,
     pub grows: bool,
-    pub moves: bool,
     pub beside: f32,
     pub turn: Option<Turn<'a>>,
     pub passing: Option<Passing>,
@@ -169,8 +167,7 @@ impl Draw<'_> {
         element: gpui::Div,
         apply: impl FnOnce(gpui::Div, f32) -> gpui::Div + 'static,
     ) -> AnyElement {
-        self.moves = true;
-        let mut spring = SpringAnimation::new(self.style.motion.spring(self.speed)).to(value);
+        let mut spring = SpringAnimation::new(self.style.motion.spring()).to(value);
         if self.grows {
             spring = spring.from(0.);
         }

@@ -16,7 +16,7 @@ use crate::{
     },
     packages,
     tile::Tile,
-    ui::{self, Colors, icon},
+    ui::{self, Colors, icon, round},
 };
 use gpui::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, CursorStyle, DispatchPhase, Entity,

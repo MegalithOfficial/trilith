@@ -234,53 +234,61 @@ pub fn samples(
     press: &Press,
     window: &mut Window,
 ) -> Vec<AnyElement> {
+    let draw = |index| one(style, index, around(index), scale, replays, press, window);
+    (0..PLACES.len()).map(draw).collect()
+}
+
+pub fn one(
+    style: &Style,
+    index: usize,
+    around: Surroundings,
+    scale: f32,
+    replays: usize,
+    press: &Press,
+    window: &mut Window,
+) -> AnyElement {
+    let [x, y, columns, rows] = PLACES[index];
     let style = style.scaled(scale);
     let icons = Icons::default();
-    let draw = |(index, [x, y, columns, rows]): (usize, [u8; 4])| {
-        let size = size(columns, rows);
-        let (width, height) = (config::width(size) * scale, config::height(size) * scale);
-        let tree = Tree {
-            tile: Tile {
-                level: (index == 1).then_some(0.76),
-                tone: Tone::Plain,
-                sky: None,
-                press: None,
-            },
-            root: Node {
-                grow: true,
-                ..root(index)
-            },
-        };
-        let mut draw = Draw {
-            style: &style,
-            around: around(index),
-            scale,
-            width,
-            height,
-            press: press.clone(),
-            picture: &|_| None,
-            icons: &icons,
-            glow: &Default::default(),
-            field: None,
-            // GPUI restarts an animation when its id changes.
-            next: replays * 10_000,
-            speed: 1.,
-            grows: replays > 0,
-            moves: false,
-            beside: 0.,
-            turn: None,
-            passing: None,
-        };
-        div()
-            .id(("sample", index))
-            .absolute()
-            .left(px(f32::from(x) * config::PITCH * scale))
-            .top(px(f32::from(y) * config::PITCH * scale))
-            .w(px(width))
-            .h(px(height))
-            .overflow_hidden()
-            .child(draw.tile(&tree, window))
-            .into_any_element()
+    let size = size(columns, rows);
+    let (width, height) = (config::width(size) * scale, config::height(size) * scale);
+    let tree = Tree {
+        tile: Tile {
+            level: (index == 1).then_some(0.76),
+            tone: Tone::Plain,
+            sky: None,
+            press: None,
+        },
+        root: Node {
+            grow: true,
+            ..root(index)
+        },
     };
-    PLACES.into_iter().enumerate().map(draw).collect()
+    let mut draw = Draw {
+        style: &style,
+        around,
+        scale,
+        width,
+        height,
+        press: press.clone(),
+        picture: &|_| None,
+        icons: &icons,
+        glow: &Default::default(),
+        field: None,
+        // GPUI restarts an animation when its id changes.
+        next: replays * 10_000,
+        grows: replays > 0,
+        beside: 0.,
+        turn: None,
+        passing: None,
+    };
+    div()
+        .id(("sample", index))
+        .absolute()
+        .left(px(f32::from(x) * config::PITCH * scale))
+        .top(px(f32::from(y) * config::PITCH * scale))
+        .w(px(width))
+        .h(px(height))
+        .child(draw.tile(&tree, window))
+        .into_any_element()
 }

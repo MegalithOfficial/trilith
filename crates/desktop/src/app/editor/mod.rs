@@ -2,7 +2,6 @@ mod color;
 mod panel;
 
 use crate::{
-    config,
     desk::{self, Desk},
     packages::{
         bundle::{self, Kind},
@@ -12,7 +11,7 @@ use crate::{
         sample,
         style::{self, Color, Style, Surroundings},
     },
-    ui::{self, Colors, drag::Held, input::TextInput},
+    ui::{self, Colors, drag::Held, input::TextInput, round},
 };
 use anyhow::{Context as _, Result};
 use color::Hsv;
@@ -531,8 +530,8 @@ impl Editor {
         let view = window.viewport_size();
         let (width, height) = sample::extent();
         let room = (
-            f32::from(view.width) - PANEL - 110.,
-            f32::from(view.height) - 200.,
+            f32::from(view.width) - PANEL - 344.,
+            f32::from(view.height) - 210.,
         );
         let scale = (room.0 / width).min(room.1 / height).clamp(0.3, 1.);
         let editor = cx.weak_entity();
@@ -566,14 +565,14 @@ impl Editor {
             .flex()
             .flex_col()
             .relative()
-            .rounded(px(16.))
+            .rounded(px(round::PANEL))
             .overflow_hidden()
             .bg(self.behind(cx))
             .children(picture.map(|picture| {
                 img(picture)
                     .absolute()
                     .size_full()
-                    .rounded(px(16.))
+                    .rounded(px(round::PANEL))
                     .object_fit(ObjectFit::Cover)
             }))
             .child(
@@ -597,53 +596,54 @@ impl Editor {
 
     fn starts(&self, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (around, behind) = (self.around(0, cx), self.behind(cx));
-        let starts: Vec<_> = self
-            .starts
-            .iter()
-            .map(|(id, style)| {
-                let id = *id;
-                let back = style.tile.back.map(|back| back.on(&around).alpha(1.));
-                let hero = style.text(Role::Hero);
-                let font = hero.font.clone().unwrap_or_else(|| style.font.clone());
-                div()
-                    .id(id)
-                    .w(px(68.))
-                    .flex_none()
-                    .p(px(3.))
-                    .rounded(px(12.))
-                    .hover(|style| style.bg(colors.hover))
-                    .on_click(cx.listener(move |editor, _, _, cx| editor.start_from(id, cx)))
-                    .child(
-                        div()
-                            .h(px(42.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px((style.tile.radius / 2.4).min(14.)))
-                            .bg(back.unwrap_or(behind))
-                            .text_color(style.colors.ink.on(&around))
-                            .font_family(font)
-                            .font_weight(hero.weight())
-                            .text_size(px(22.))
-                            .child("12"),
-                    )
-                    .child(
-                        div()
-                            .text_center()
-                            .text_size(px(13.))
-                            .line_height(px(20.))
-                            .child(style.name.clone()),
-                    )
-            })
-            .collect();
+        let starts: Vec<_> =
+            self.starts
+                .iter()
+                .map(|(id, style)| {
+                    let id = *id;
+                    let back = style.tile.back.map(|back| back.on(&around).alpha(1.));
+                    let hero = style.text(Role::Hero);
+                    let font = hero.font.clone().unwrap_or_else(|| style.font.clone());
+                    div()
+                        .id(id)
+                        .w(px(68.))
+                        .flex_none()
+                        .p(px(3.))
+                        .rounded(px(round::CONTROL))
+                        .hover(|style| style.bg(colors.hover))
+                        .on_click(cx.listener(move |editor, _, _, cx| editor.start_from(id, cx)))
+                        .child(
+                            div()
+                                .h(px(42.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px((style.tile.radius / 2.4)
+                                    .min(round::inside(round::CONTROL, 3.))))
+                                .bg(back.unwrap_or(behind))
+                                .text_color(style.colors.ink.on(&around))
+                                .font_family(font)
+                                .font_weight(hero.weight())
+                                .text_size(px(22.))
+                                .child("12"),
+                        )
+                        .child(
+                            div()
+                                .text_center()
+                                .text_size(px(13.))
+                                .line_height(px(20.))
+                                .child(style.name.clone()),
+                        )
+                })
+                .collect();
         let starts = self.choosing.then(|| {
             div()
                 .absolute()
                 .right_0()
                 .top(px(42.))
                 .p(px(8.))
-                .rounded(px(14.))
-                .bg(colors.floor)
+                .rounded(px(round::around(round::CONTROL, 8.)))
+                .bg(colors.pop)
                 .border_1()
                 .border_color(colors.border)
                 .shadow_lg()
@@ -672,84 +672,83 @@ impl Editor {
             .children(starts.map(deferred))
     }
 
-    fn top(&self, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let used = self.is_used(cx);
-        let home = std::env::var_os("HOME").unwrap_or_default();
-        let place = match self.folder.strip_prefix(&home) {
-            Ok(path) => format!("Changes are saved in ~/{}", path.display()),
-            Err(_) => format!("Changes are saved in {}", self.folder.display()),
-        };
-        let (note, ink) = match (&self.problem, &self.said) {
-            (Some(problem), _) => (problem.clone(), colors.danger),
-            (None, Some(said)) => (said.clone(), colors.quiet),
-            (None, None) => (place.into(), colors.quiet),
-        };
-        let starts = self.starts(colors, cx);
+    pub fn name_field(&self, colors: Colors) -> impl IntoElement + use<> {
+        div()
+            .w(px(220.))
+            .px(px(8.))
+            .rounded(px(round::CONTROL))
+            .hover(|style| style.bg(colors.hover))
+            .text_size(px(20.))
+            .line_height(px(28.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(self.name.clone())
+    }
+
+    pub fn tools(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let step = |id, text, any: bool, go: fn(&mut Self, &mut Context<Self>)| {
             ui::button(id, text, colors.hover, colors.ink)
                 .when(!any, |button| button.opacity(0.45))
                 .when(any, |button| {
                     button.on_click(cx.listener(move |editor, _, _, cx| go(editor, cx)))
                 })
+                .into_any_element()
+        };
+        let use_it = match self.is_used(cx) {
+            true => ui::button("use", "On your desktop", colors.hover, colors.quiet),
+            false => ui::button("use", "Use on desktop", colors.main, colors.on_main)
+                .on_click(cx.listener(|editor, _, _, cx| editor.use_it(cx))),
+        };
+        let steps = [
+            step("undo", "Undo", !self.past.is_empty(), Self::undo),
+            step("redo", "Redo", !self.next.is_empty(), Self::redo),
+            step("export", "Export", true, Self::export),
+        ];
+        let mut tools = vec![self.starts(colors, cx).into_any_element()];
+        tools.extend(steps);
+        tools.push(use_it.into_any_element());
+        tools
+    }
+
+    /// What went wrong, or where the style is.
+    fn note(&self, colors: Colors) -> impl IntoElement + use<> {
+        let (text, ink) = match (&self.problem, &self.said) {
+            (Some(problem), _) => (problem.clone(), colors.danger),
+            (None, Some(said)) => (said.clone(), colors.quiet),
+            (None, None) => {
+                let place = super::short(&self.folder);
+                (format!("Changes are saved in {place}").into(), colors.quiet)
+            }
         };
         div()
-            .flex()
             .flex_none()
-            .items_center()
-            .gap(px(8.))
-            .pl(px(20.))
-            .pr(px(12.))
+            .px(px(24.))
+            .pt(px(8.))
             .pb(px(12.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .max_w(px(360.))
-                            .ml(px(-8.))
-                            .px(px(8.))
-                            .rounded(px(8.))
-                            .hover(|style| style.bg(colors.hover))
-                            .text_size(px(20.))
-                            .line_height(px(28.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.name.clone()),
-                    )
-                    .child(div().truncate().text_color(ink).child(note)),
-            )
-            .child(starts)
-            .child(step("undo", "Undo", !self.past.is_empty(), Self::undo))
-            .child(step("redo", "Redo", !self.next.is_empty(), Self::redo))
-            .child(step("export", "Export", true, Self::export))
-            .child(if used {
-                ui::button("use", "On your desktop", colors.hover, colors.quiet)
-            } else {
-                ui::button("use", "Use on desktop", colors.accent, colors.on_accent)
-                    .on_click(cx.listener(|editor, _, _, cx| editor.use_it(cx)))
-            })
+            .truncate()
+            .text_size(px(13.))
+            .text_color(ink)
+            .child(text)
     }
 }
 
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::of(window);
-
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child(self.top(colors, cx))
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .gap(px(config::GAP * 0.75))
-                    .px(px(12.))
-                    .pb(px(12.))
+                    .gap(px(round::INSET))
+                    .px(px(round::INSET))
                     .child(self.stage(window, cx))
                     .child(self.panel(colors, cx)),
             )
+            .child(self.note(colors))
     }
 }

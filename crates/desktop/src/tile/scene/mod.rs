@@ -81,6 +81,17 @@ impl Stage {
         }
     }
 
+    pub fn files(&self) -> Rc<Files> {
+        self.files.clone()
+    }
+
+    pub fn use_files(&mut self, files: Rc<Files>) {
+        if !Rc::ptr_eq(&self.files, &files) {
+            self.files = files;
+            self.images.clear();
+        }
+    }
+
     pub fn set_files(&mut self, files: Files) {
         self.files = files.into();
         self.images.clear();
@@ -90,11 +101,6 @@ impl Stage {
         self.moving.clear();
         self.last = None;
         self.clock = 0.;
-    }
-
-    pub fn moves(scene: &Scene) -> bool {
-        let mut layers = scene.layers.iter();
-        layers.any(|layer| layer.enter.is_some() || layer.cycle.is_some())
     }
 
     fn keys(scene: &Scene) -> Vec<String> {

@@ -7,7 +7,7 @@ use std::{
 
 const LARGEST: u64 = 64 << 10;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Icons {
     folder: PathBuf,
     known: RefCell<HashMap<String, Option<Arc<[u8]>>>>,

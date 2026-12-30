@@ -243,8 +243,8 @@ impl Type {
 }
 
 impl Motion {
-    pub fn spring(self, speed: f32) -> SpringConfig {
-        SpringConfig::new(self.stiffness * speed * speed, self.damping * speed, 1.)
+    pub fn spring(self) -> SpringConfig {
+        SpringConfig::new(self.stiffness, self.damping, 1.)
     }
 }
 

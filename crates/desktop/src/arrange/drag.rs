@@ -63,7 +63,8 @@ impl Arrange {
             size: Some(offer.size.to_string()),
             ..offer.slot.clone()
         });
-        let held = (grip.0 / offer.scale, grip.1 / offer.scale);
+        let held = offer.scale / config::scale();
+        let held = (grip.0 / held, grip.1 / held);
         let (width, height) = (config::width(offer.size), config::height(offer.size));
         self.shown.insert(
             name.clone(),
@@ -159,7 +160,7 @@ impl Arrange {
                     .get(&drag.instance)
                     .map_or(&[][..], |open| &open.sizes);
                 let away = |size: Size| {
-                    (config::width(size) - wanted.0).hypot(config::height(size) - wanted.1)
+                    (layout::width(size) - wanted.0).hypot(layout::height(size) - wanted.1)
                 };
                 let best = sizes
                     .iter()

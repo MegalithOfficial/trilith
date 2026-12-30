@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
     path::PathBuf,
+    sync::atomic::{AtomicU8, AtomicU32, Ordering},
 };
 use trilith_runtime::{
     Setting,
@@ -13,12 +14,67 @@ const CELL: f32 = 80.;
 pub const GAP: f32 = 16.;
 pub const PITCH: f32 = CELL + GAP;
 
+/// How large widgets are on the desktop, in percent.
+pub const SCALES: [u32; 4] = [90, 100, 110, 125];
+static SCALE: AtomicU32 = AtomicU32::new(100);
+static THEME: AtomicU8 = AtomicU8::new(0);
+
+/// Lengths on the desktop are this many times those of the grid.
+pub fn scale() -> f32 {
+    SCALE.load(Ordering::Relaxed) as f32 / 100.
+}
+
+pub fn theme() -> Theme {
+    match THEME.load(Ordering::Relaxed) {
+        1 => Theme::Dark,
+        2 => Theme::Light,
+        _ => Theme::System,
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Motion {
+    #[default]
+    Full,
+    /// Things fade, but nothing travels.
+    Calm,
+    Off,
+}
+
+fn is_whole(scale: &u32) -> bool {
+    *scale == 100
+}
+
+fn is_usual<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub style: String,
     #[serde(skip_serializing_if = "Clone::clone")]
     pub updates: bool,
+    /// In percent.
+    #[serde(skip_serializing_if = "is_whole")]
+    pub scale: u32,
+    #[serde(skip_serializing_if = "is_usual")]
+    pub motion: Motion,
+    #[serde(skip_serializing_if = "Clone::clone")]
+    pub notifications: bool,
+    /// Of Trilith's own window.
+    #[serde(skip_serializing_if = "is_usual")]
+    pub theme: Theme,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wallpaper: Option<String>,
     #[serde(rename = "widget")]
@@ -105,6 +161,10 @@ impl Default for Config {
         Self {
             style: "glass".into(),
             updates: true,
+            scale: 100,
+            motion: Motion::default(),
+            notifications: true,
+            theme: Theme::default(),
             wallpaper: None,
             widgets: vec![
                 slot("clock", -1, 0, "2x2"),
@@ -149,6 +209,21 @@ pub fn shared() -> Option<PathBuf> {
     (folder.is_dir() && folder != data()).then_some(folder)
 }
 
+/// Those outside of the widgets.
+const KEYS: [&str; 7] = [
+    "style",
+    "updates",
+    "scale",
+    "motion",
+    "notifications",
+    "theme",
+    "wallpaper",
+];
+
+fn plainly(value: &toml_edit::Value) -> String {
+    value.clone().decorated("", "").to_string()
+}
+
 impl Config {
     pub fn path() -> PathBuf {
         dir("XDG_CONFIG_HOME", ".config").join("trilith/config.toml")
@@ -182,8 +257,24 @@ impl Config {
             return Ok(plain);
         };
         let wanted: toml_edit::DocumentMut = plain.parse()?;
-        if document.get("style").and_then(|style| style.as_str()) != Some(&self.style) {
-            document["style"] = toml_edit::value(&self.style);
+        for name in KEYS {
+            match wanted.get(name).and_then(|item| item.as_value()) {
+                Some(new) => {
+                    let old = document.get(name).and_then(|item| item.as_value());
+                    if old.map(plainly) != Some(plainly(new)) {
+                        let mut new = new.clone();
+                        if let Some(old) = old {
+                            *new.decor_mut() = old.decor().clone();
+                        }
+                        document[name] = toml_edit::Item::Value(new);
+                    }
+                }
+                // What is as usual may still be written down.
+                None if self.differs(&document, name) => {
+                    document.remove(name);
+                }
+                None => {}
+            }
         }
         let old = match document.remove("widget") {
             Some(toml_edit::Item::ArrayOfTables(old)) => old,
@@ -221,6 +312,27 @@ impl Config {
             toml_edit::Item::ArrayOfTables(tables)
         };
         Ok(document.to_string())
+    }
+
+    /// Whether the file says something else than what is meant by leaving `name`
+    /// out.
+    fn differs(&self, document: &toml_edit::DocumentMut, name: &str) -> bool {
+        let Some(written) = document.get(name).and_then(|item| item.as_value()) else {
+            return false;
+        };
+        let usual = match name {
+            "updates" | "notifications" => "true",
+            "scale" => "100",
+            "motion" => "\"full\"",
+            "theme" => "\"system\"",
+            _ => return true,
+        };
+        plainly(written) != usual
+    }
+
+    pub fn take_effect(&self) {
+        SCALE.store(self.scale.clamp(50, 200), Ordering::Relaxed);
+        THEME.store(self.theme as u8, Ordering::Relaxed);
     }
 
     pub fn name_instances(&mut self) -> Result<bool> {
@@ -366,5 +478,24 @@ mod tests {
         assert!(again.name_instances().is_err());
         again.widgets[0].instance = "../notes".into();
         assert!(again.name_instances().is_err());
+    }
+
+    #[test]
+    fn settings_are_written_and_go_back_to_usual() {
+        let text = "style = \"glass\"\nupdates = true # yes\n";
+        let mut config: Config = toml::from_str(text).unwrap();
+        assert!(config.write_into(text).unwrap().starts_with(text));
+        config.updates = false;
+        config.scale = 110;
+        config.theme = Theme::Dark;
+        let changed = config.write_into(text).unwrap();
+        for part in ["updates = false # yes", "scale = 110", "theme = \"dark\""] {
+            assert!(changed.contains(part), "{changed}");
+        }
+        assert_eq!(toml::from_str::<Config>(&changed).unwrap(), config);
+        (config.updates, config.scale, config.theme) = (true, 100, Theme::System);
+        let back = config.write_into(&changed).unwrap();
+        assert_eq!(toml::from_str::<Config>(&back).unwrap(), config);
+        assert!(!back.contains("scale"), "{back}");
     }
 }

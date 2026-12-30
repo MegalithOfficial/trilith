@@ -261,7 +261,7 @@ impl Draw<'_> {
             return row.text_color(quiet).children(labels).into_any_element();
         };
         let radius = px(self.style.item.radius);
-        let spring = SpringAnimation::new(self.style.motion.spring(self.speed)).to(selected as f32);
+        let spring = SpringAnimation::new(self.style.motion.spring()).to(selected as f32);
         row.with_spring(self.id("selected"), spring, move |row, at| {
             let at = at.clamp(0., (places.len() - 1) as f32);
             let (from, to) = (places[at.floor() as usize], places[at.ceil() as usize]);

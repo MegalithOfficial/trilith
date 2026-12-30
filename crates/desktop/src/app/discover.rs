@@ -1,12 +1,10 @@
 use super::*;
-use crate::{
-    packages::{
-        bundle::{About, Bundle},
-        store::{self, Listing},
-    },
-    ui::icon,
+use crate::packages::{
+    bundle::{About, Bundle},
+    store::{self, Listing},
 };
-use gpui::{AnyElement, Div, FontWeight, ObjectFit, img, rgba, white};
+use gpui::{AnyElement, Div, FontWeight, rgba, white};
+use installed::{COVER, Card, cards, grid, notice, spinner};
 use std::{
     collections::{HashMap, HashSet},
     time::Instant,
@@ -14,7 +12,10 @@ use std::{
 
 /// GitHub allows 10 searches a minute without an account.
 const FRESH: Duration = Duration::from_secs(600);
-const CARD: f32 = 250.;
+const PLACEHOLDERS: usize = 6;
+/// Brings the buttons of a dialog so close to its corner that both are round
+/// around the same point.
+const DIALOG_PULL: f32 = 20. - round::inside(round::WINDOW, round::CONTROL);
 
 #[derive(Default)]
 pub(super) enum Search {
@@ -25,22 +26,21 @@ pub(super) enum Search {
     Failed(SharedString),
 }
 
+pub(super) type Question = (String, Div, Vec<gpui::Stateful<Div>>);
+
 enum Step {
     Fetching,
     Asking(Arc<Bundle>),
     Installing,
-    Removing,
     Failed(SharedString),
 }
 
 pub(super) struct Discover {
     pub search: Search,
     kind: Kind,
-    open: Option<Listing>,
     pictures: HashMap<String, Option<Arc<RenderImage>>>,
     fetching: HashSet<String>,
     step: Option<(Listing, Step)>,
-    scroll: ScrollHandle,
 }
 
 impl Default for Discover {
@@ -48,38 +48,34 @@ impl Default for Discover {
         Self {
             search: Search::Not,
             kind: Kind::Widget,
-            open: None,
             pictures: HashMap::new(),
             fetching: HashSet::new(),
             step: None,
-            scroll: ScrollHandle::new(),
         }
     }
 }
 
 impl Discover {
-    pub fn is_open(&self) -> bool {
-        self.open.is_some()
+    pub fn found(&self) -> &[Listing] {
+        match &self.search {
+            Search::Done(listings, _) => listings,
+            _ => &[],
+        }
     }
 
-    pub fn is_asking(&self) -> bool {
-        self.step.is_some()
+    pub fn find(&self, kind: Kind, id: &str) -> Option<&Listing> {
+        let mut found = self.found().iter();
+        found.find(|listing| (listing.entry.kind, &*listing.entry.id) == (kind, id))
     }
 }
 
-fn key(listing: &Listing) -> String {
+pub(super) fn key(listing: &Listing) -> String {
     let entry = &listing.entry;
     format!("{} {:?} {}", listing.repository, entry.kind, entry.file)
 }
 
-pub(super) fn sentence(text: String) -> String {
-    let mut letters = text.chars();
-    let first = letters.next().into_iter().flat_map(char::to_uppercase);
-    first.chain(letters).collect()
-}
-
 #[derive(PartialEq)]
-enum Presence {
+pub(super) enum Presence {
     No,
     Yes,
     Older,
@@ -87,7 +83,7 @@ enum Presence {
     Needs(String),
 }
 
-fn presence(listing: &Listing) -> Presence {
+pub(super) fn presence(listing: &Listing) -> Presence {
     let entry = &listing.entry;
     if let Some(widget) = &entry.widget
         && packages::widget(widget).is_none()
@@ -107,31 +103,30 @@ fn presence(listing: &Listing) -> Presence {
 
 impl Shell {
     pub(super) fn search(&mut self, again: bool, cx: &mut Context<Self>) {
-        let fresh = match &self.discover.search {
-            Search::Running => true,
+        let is_fresh = match &self.discover.search {
+            Search::Running => return,
             Search::Done(_, when) => when.elapsed() < FRESH,
             Search::Not | Search::Failed(_) => false,
         };
-        if fresh && !(again && !matches!(self.discover.search, Search::Running)) {
+        if is_fresh && !again {
             return;
         }
         self.discover.search = Search::Running;
         cx.notify();
-        let searching = cx.background_executor().spawn(async { store::search() });
-        cx.spawn(async move |this, cx| {
-            let found = searching.await;
-            let _ = this.update(cx, |shell, cx| {
-                shell.discover.search = match found {
-                    Ok(listings) => Search::Done(listings, Instant::now()),
-                    Err(error) => Search::Failed(sentence(format!("{error:#}")).into()),
-                };
-                cx.notify();
-            });
+        Self::in_background(cx, store::search, |shell, found, _| {
+            shell.discover.search = match found {
+                Ok(listings) => Search::Done(listings, Instant::now()),
+                Err(error) => Search::Failed(reason(&error)),
+            };
         })
         .detach();
     }
 
-    fn poster(&mut self, listing: &Listing, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+    fn poster_picture(
+        &mut self,
+        listing: &Listing,
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<RenderImage>> {
         let key = key(listing);
         if let Some(picture) = self.discover.pictures.get(&key) {
             return picture.clone();
@@ -141,19 +136,12 @@ impl Shell {
             && self.discover.fetching.insert(key.clone())
         {
             let listing = listing.clone();
-            let fetching = cx
-                .background_executor()
-                .spawn(async move { listing.picture().and_then(|bytes| decode(&bytes)) });
-            cx.spawn(async move |this, cx| {
-                let picture = fetching
-                    .await
-                    .inspect_err(|error| eprintln!("trilith: {key}: {error:#}"));
-                let _ = this.update(cx, |shell, cx| {
-                    shell.discover.fetching.remove(&key);
-                    let picture = picture.ok().map(Arc::new);
-                    shell.discover.pictures.insert(key, picture);
-                    cx.notify();
-                });
+            let fetch = move || listing.picture().and_then(|bytes| decode(&bytes));
+            Self::in_background(cx, fetch, |shell, picture, _| {
+                let picture = picture.inspect_err(|error| eprintln!("trilith: {key}: {error:#}"));
+                shell.discover.fetching.remove(&key);
+                let picture = picture.ok().map(Arc::new);
+                shell.discover.pictures.insert(key, picture);
             })
             .detach();
         }
@@ -170,25 +158,19 @@ impl Shell {
         self.discover.step = Some((listing.clone(), Step::Fetching));
         cx.notify();
         let from = listing.clone();
-        let fetching = cx
-            .background_executor()
-            .spawn(async move { from.download() });
-        cx.spawn(async move |this, cx| {
-            let bundle = fetching.await;
-            let _ = this.update(cx, |shell, cx| match bundle {
-                Ok(bundle) if bundle.kind() == Kind::Widget => {
-                    shell.discover.step = Some((listing, Step::Asking(bundle.into())));
-                    cx.notify();
-                }
-                Ok(bundle) => shell.install(listing, bundle.into(), cx),
-                Err(error) => shell.failed(listing, error, cx),
-            });
+        let fetch = move || from.download();
+        Self::in_background(cx, fetch, |shell, bundle, cx| match bundle {
+            Ok(bundle) if needs_consent(&bundle) => {
+                shell.discover.step = Some((listing, Step::Asking(bundle.into())));
+            }
+            Ok(bundle) => shell.install(listing, bundle.into(), cx),
+            Err(error) => shell.failed(listing, &error, cx),
         })
         .detach();
     }
 
-    fn failed(&mut self, listing: Listing, error: anyhow::Error, cx: &mut Context<Self>) {
-        self.discover.step = Some((listing, Step::Failed(sentence(format!("{error:#}")).into())));
+    fn failed(&mut self, listing: Listing, error: &anyhow::Error, cx: &mut Context<Self>) {
+        self.discover.step = Some((listing, Step::Failed(reason(error))));
         cx.notify();
     }
 
@@ -199,664 +181,380 @@ impl Shell {
         cx.notify();
         let runtime = cx.global::<Desk>().runtime.clone();
         let origin = listing.origin();
-        let installing = cx
-            .background_executor()
-            .spawn(async move { bundle.install(&origin, Some(&runtime)).map(|()| bundle) });
-        cx.spawn(async move |this, cx| {
-            let done = installing.await;
-            let _ = this.update(cx, |shell, cx| match done {
-                Ok(bundle) => {
-                    shell.discover.step = None;
-                    shell.installed(&bundle, cx);
-                }
-                Err(error) => shell.failed(listing, error, cx),
-            });
+        let install = move || bundle.install(&origin, Some(&runtime)).map(|()| bundle);
+        Self::in_background(cx, install, |shell, done, cx| match done {
+            Ok(bundle) => {
+                shell.discover.step = None;
+                shell.is_installed(&bundle, cx);
+            }
+            Err(error) => shell.failed(listing, &error, cx),
         })
         .detach();
     }
 
-    fn remove_look(&mut self, listing: &Listing, cx: &mut Context<Self>) {
+    pub(super) fn remove_look(&mut self, listing: &Listing, cx: &mut Context<Self>) {
         let entry = &listing.entry;
         self.discover.step = None;
         if let Err(error) = packages::remove(entry.kind, &entry.id, entry.widget.as_deref()) {
-            return self.failed(listing.clone(), error, cx);
+            return self.failed(listing.clone(), &error, cx);
         }
         desk::reload(entry.kind, &entry.id, entry.widget.as_deref(), cx);
         self.reload(cx);
     }
 
-    fn installed(&mut self, bundle: &Bundle, cx: &mut Context<Self>) {
+    fn is_installed(&mut self, bundle: &Bundle, cx: &mut Context<Self>) {
         desk::reload(bundle.kind(), bundle.id(), bundle.widget(), cx);
         self.previews = Previews::default();
+        self.remotes.remove(bundle.id());
         self.reload(cx);
-        let id = bundle.widget().unwrap_or(bundle.id());
-        if bundle.kind() == Kind::Style {
-            cx.notify();
-            return;
-        }
-        if self.item(id).is_some() {
-            self.go(Tab::Installed, cx);
-            self.turn_to(Page::Stored(id.into()), cx);
-        }
-        cx.notify();
+        self.say(format!("{} is installed", bundle.name()), cx);
     }
 
-    pub(super) fn leave_listing(&mut self) -> bool {
-        match &self.discover.step {
-            Some((_, Step::Installing)) => false,
-            Some(_) => {
-                self.discover.step = None;
-                true
-            }
-            None => self.discover.open.take().is_some(),
+    /// Returns whether there was one to close.
+    pub(super) fn close_question(&mut self) -> bool {
+        if self.unwanted.take().is_some() {
+            return true;
         }
+        let asks = matches!(
+            self.discover.step,
+            Some((_, Step::Asking(_) | Step::Failed(_)))
+        );
+        if asks {
+            self.discover.step = None;
+        }
+        asks
     }
 
     pub(super) fn storefront(
         &mut self,
-        colors: Colors,
-        window: &Window,
+        (wide, _): (f32, f32),
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let middle = || {
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(8.))
-                .pb(px(60.))
-        };
-        let title = |text: &'static str| {
-            div()
-                .text_size(px(20.))
-                .line_height(px(28.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(text)
+    ) -> nav::View {
+        let colors = self.colors;
+        let again = |shell: &Self, text: &'static str, cx: &mut Context<Self>| {
+            div().mt(px(8.)).child(
+                shell
+                    .button("again", text)
+                    .on_click(cx.listener(|shell, _, _, cx| shell.search(true, cx))),
+            )
         };
         let content = match &self.discover.search {
-            Search::Not | Search::Running => middle()
-                .child(
-                    div()
-                        .text_color(colors.quiet)
-                        .child("Looking for widgets on GitHub"),
-                )
+            Search::Not | Search::Running => placeholders(wide, colors).into_any_element(),
+            Search::Failed(reason) => notice("The widgets didn't load", reason.clone(), colors)
+                .child(again(self, "Try again", cx))
                 .into_any_element(),
-            Search::Failed(reason) => middle()
-                .child(title("The widgets didn't load"))
-                .child(div().text_color(colors.quiet).child(reason.clone()))
-                .child(
-                    div().mt(px(8.)).child(
-                        self.button("again", "Try again", colors.hover, colors.ink)
-                            .on_click(cx.listener(|shell, _, _, cx| shell.search(true, cx))),
-                    ),
-                )
-                .into_any_element(),
-            Search::Done(listings, _) if listings.is_empty() => middle()
-                .child(title("Nobody has published a widget yet"))
-                .child(
-                    div()
-                        .max_w(px(460.))
-                        .text_center()
-                        .text_color(colors.quiet)
-                        .child(format!(
-                            "To be the first, run “trilith pack” on yours, add the files to a \
-                             release on GitHub and give the repository the topic {}.",
-                            store::TOPIC
-                        )),
-                )
-                .child(
-                    div().mt(px(8.)).child(
-                        self.button("again", "Look again", colors.hover, colors.ink)
-                            .on_click(cx.listener(|shell, _, _, cx| shell.search(true, cx))),
-                    ),
-                )
-                .into_any_element(),
+            Search::Done(listings, _) if listings.is_empty() => {
+                let text = format!(
+                    "To be the first, run “trilith pack” on yours, add the files to a release on \
+                     GitHub and give the repository the topic {}.",
+                    store::TOPIC
+                );
+                notice("Nobody has published a widget yet", text, colors)
+                    .child(again(self, "Look again", cx))
+                    .into_any_element()
+            }
             Search::Done(listings, _) => {
                 let listings = listings.clone();
-                match self.discover.open.clone() {
-                    Some(listing) => self.listing(&listing, colors, cx),
-                    None => self.shelves(listings, colors, window, cx),
-                }
+                self.shelves(listings, wide, cx)
             }
         };
-        div()
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .flex()
-            .child(content)
-            .children(self.question(colors, cx))
-            .into_any_element()
+        let kinds = [
+            ("Widgets".into(), Kind::Widget),
+            ("Designs".into(), Kind::Design),
+            ("Styles".into(), Kind::Style),
+        ];
+        let kind = self.discover.kind;
+        let kinds = self.segments("kinds", &kinds, &kind, 84., cx, |shell, kind, _| {
+            shell.discover.kind = kind;
+            shell.scroll.set_offset(Default::default());
+        });
+        let refresh = map::small_icon("arrows-clockwise", colors)
+            .size(px(34.))
+            .on_click(cx.listener(|shell, _, _, cx| shell.search(true, cx)));
+        nav::View {
+            title: nav::title("Discover").into_any_element(),
+            tools: vec![
+                kinds.into_any_element(),
+                self.search_box(&self.filter),
+                refresh.into_any_element(),
+            ],
+            body: content,
+        }
     }
 
-    fn shelves(
-        &mut self,
-        listings: Vec<Listing>,
-        colors: Colors,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn shelves(&mut self, listings: Vec<Listing>, wide: f32, cx: &mut Context<Self>) -> AnyElement {
+        let colors = self.colors;
         let kind = self.discover.kind;
-        let searching = !self.filter.read(cx).text().is_empty();
-        let mut shown = listings
-            .into_iter()
-            .filter(|listing| {
-                let entry = &listing.entry;
-                let texts = [&*entry.name, &entry.about, &listing.repository];
-                entry.kind == kind && self.matches(&texts, cx)
-            })
-            .collect::<Vec<_>>();
-        let first = shown
-            .iter()
-            .position(|listing| {
-                listing.entry.picture.is_some() && kind == Kind::Widget && !searching
-            })
-            .map(|index| shown.remove(index));
-        let first = first.map(|listing| self.banner(listing, colors, cx));
-        let room = f32::from(window.viewport_size().width) - 2. * 28. - 32.;
-        let columns = (((room + 22.) / (CARD + 22.)) as u16).max(2);
-        let empty = first.is_none() && shown.is_empty();
-        let cards: Vec<_> = shown
-            .into_iter()
-            .map(|listing| self.card(listing, colors, cx))
-            .collect();
-        let kinds = [
-            (Kind::Widget, "Widgets"),
-            (Kind::Design, "Designs"),
-            (Kind::Style, "Styles"),
-        ];
-        let kinds = kinds.map(|(other, name)| {
-            let on = other == kind;
-            self.button(
-                name,
-                name,
-                if on {
-                    colors.hover
-                } else {
-                    gpui::transparent_black()
-                },
-                if on { colors.ink } else { colors.quiet },
-            )
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                shell.discover.kind = other;
-                shell.discover.scroll.set_offset(Default::default());
-                cx.notify();
-            }))
+        let shown = listings.iter().filter(|listing| {
+            let entry = &listing.entry;
+            let texts = [&*entry.name, &entry.about, &listing.repository];
+            entry.kind == kind && self.matches(&texts, cx)
         });
+        let shown: Vec<_> = shown.collect();
+        if shown.is_empty() {
+            let searching = !self.filter.read(cx).text().is_empty();
+            return match searching {
+                true => notice("Nothing found", "Try another word.", colors),
+                false => notice(
+                    "There are none of these yet",
+                    "Nobody has published one.",
+                    colors,
+                ),
+            }
+            .into_any_element();
+        }
+        let cards = shown
+            .into_iter()
+            .map(|listing| self.listing_card(listing, wide, cx));
+        let cards = cards.collect();
         div()
             .id("shelves")
-            .flex_1()
-            .min_w_0()
+            .size_full()
             .overflow_y_scroll()
-            .track_scroll(&self.discover.scroll)
-            .px(px(28.))
+            .track_scroll(&self.scroll)
             .pt(px(4.))
             .pb(px(28.))
-            .children(first)
-            .child(
-                div()
-                    .mb(px(14.))
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(21.))
-                            .line_height(px(28.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("For your desktop"),
-                    )
-                    .children(kinds)
-                    .child(
-                        div()
-                            .id("refresh")
-                            .size(px(34.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(9.))
-                            .hover(|style| style.bg(colors.hover))
-                            .on_click(cx.listener(|shell, _, _, cx| shell.search(true, cx)))
-                            .child(icon("arrows-clockwise", 15., colors.quiet)),
-                    ),
-            )
-            .when(empty, |shelves| {
-                shelves.child(
-                    div()
-                        .py(px(40.))
-                        .text_color(colors.quiet)
-                        .child(if searching {
-                            "Nothing found."
-                        } else {
-                            "Nobody has published one of these yet."
-                        }),
-                )
-            })
-            .child(div().grid().grid_cols(columns).gap(px(22.)).children(cards))
+            .child(grid(wide, cards))
             .into_any_element()
     }
 
-    fn cover(
+    fn listing_card(&mut self, listing: &Listing, wide: f32, cx: &mut Context<Self>) -> AnyElement {
+        let colors = self.colors;
+        let place = format!("listing {}", key(listing));
+        let size = (cards(wide).1, COVER);
+        let cover = match self.is_away(&place) {
+            true => self.framed(&place, size, round::PANEL),
+            false => self.poster(&place, listing, size, round::PANEL, cx),
+        };
+        let entry = &listing.entry;
+        let about = match (&entry.widget, entry.about.is_empty()) {
+            (Some(widget), _) => format!("For {}, by {}", self.name_of(widget), listing.owner()),
+            (_, false) => entry.about.clone(),
+            _ => format!("By {}", listing.owner()),
+        };
+        let get = self.get_button(listing, false, cx);
+        let open = Info::listing(listing, Some(place.clone()));
+        let card = Card {
+            key: place,
+            cover,
+            name: entry.name.clone(),
+            about,
+            ink: colors.quiet,
+            button: get,
+            open,
+        };
+        self.card(card, cx)
+    }
+
+    /// The picture an author has published, or else the name.
+    pub(super) fn poster(
         &mut self,
+        place: &str,
         listing: &Listing,
-        height: f32,
+        size: (f32, f32),
         radius: f32,
         cx: &mut Context<Self>,
     ) -> Div {
-        let picture = self.poster(listing, cx);
-        let tiles = &cx.global::<Desk>().palette.tiles;
-        let sum: usize = listing.entry.id.bytes().map(usize::from).sum();
-        let swatch = tiles[sum % tiles.len()];
-        div()
-            .relative()
-            .w_full()
-            .h(px(height))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(radius))
-            .overflow_hidden()
-            .bg(swatch.back)
-            .map(|cover| match picture {
-                Some(picture) => cover.child(
-                    img(picture)
-                        .size_full()
-                        .rounded(px(radius))
-                        .object_fit(ObjectFit::Cover),
-                ),
-                None => cover.child(
-                    div()
-                        .px(px(16.))
-                        .truncate()
-                        .text_size(px(26.))
-                        .line_height(px(34.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(swatch.ink)
-                        .child(listing.entry.name.clone()),
-                ),
-            })
-    }
-
-    fn banner(&mut self, listing: Listing, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
-        let entry = listing.entry.clone();
-        let get = self.get_button("banner", &listing, colors, cx);
-        let open = listing.clone();
-        self.cover(&listing, 330., 20., cx)
-            .mb(px(24.))
-            .child(
+        let picture = self.poster_picture(listing, cx);
+        let cover = self.framed(place, size, radius);
+        match picture {
+            Some(picture) => {
+                let share = self.motion.appear(&format!("poster {}", key(listing)));
+                cover.child(filling(picture, size, radius).absolute().opacity(share))
+            }
+            None => cover.child(
                 div()
-                    .absolute()
-                    .size_full()
-                    .rounded(px(20.))
-                    .bg(gpui::linear_gradient(
-                        90.,
-                        gpui::linear_color_stop(rgba(0x000000c8), 0.),
-                        gpui::linear_color_stop(rgba(0x00000000), 0.75),
-                    )),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(px(36.))
-                    .bottom(px(32.))
-                    .w(px(430.))
+                    .relative()
+                    .px(px(16.))
+                    .truncate()
+                    .text_size(px(24.))
+                    .line_height(px(32.))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(white())
-                    .child(
-                        div()
-                            .text_size(px(44.))
-                            .line_height(px(50.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(entry.name),
-                    )
-                    .child(div().mt(px(6.)).text_size(px(17.)).child(entry.about))
-                    .child(
-                        div()
-                            .mt(px(4.))
-                            .opacity(0.8)
-                            .child(format!("By {}", listing.owner())),
-                    )
-                    .child(
-                        div().mt(px(18.)).flex().gap(px(10.)).child(get).child(
-                            self.button("more", "Learn more", rgba(0xffffff2e).into(), white())
-                                .on_click(cx.listener(move |shell, _, _, cx| {
-                                    shell.discover.open = Some(open.clone());
-                                    cx.notify();
-                                })),
-                        ),
-                    ),
-            )
-            .into_any_element()
+                    .child(listing.entry.name.clone()),
+            ),
+        }
     }
 
-    fn card(&mut self, listing: Listing, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
-        let get = self.get_button("card", &listing, colors, cx);
-        let cover = self.cover(&listing, 160., 16., cx);
-        let open = listing.clone();
-        let about = match &listing.entry {
-            entry if !entry.about.is_empty() => entry.about.clone(),
-            _ => format!("By {}", listing.owner()),
-        };
-        div()
-            .min_w_0()
-            .child(
-                div()
-                    .id(SharedString::from(format!("cover {}", key(&listing))))
-                    .hover(|style| style.opacity(0.9))
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.discover.open = Some(open.clone());
-                        cx.notify();
-                    }))
-                    .child(cover),
-            )
-            .child(
-                div()
-                    .mt(px(11.))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(listing.entry.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(13.))
-                                    .line_height(px(18.))
-                                    .text_color(colors.quiet)
-                                    .child(about),
-                            ),
-                    )
-                    .child(get),
-            )
-            .into_any_element()
-    }
-
-    fn listing(&mut self, listing: &Listing, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
-        let entry = listing.entry.clone();
-        let get = self.get_button("listing", listing, colors, cx);
-        let cover = self.cover(listing, 380., 20., cx);
-        let page = listing.page();
-        let presence = presence(listing);
-        let taken = presence == Presence::Taken;
-        let there = matches!(presence, Presence::Yes | Presence::Older | Presence::Taken);
-        let removable = there && entry.kind != Kind::Widget;
-        let unwanted = listing.clone();
-        let stars = match listing.stars {
-            0 => String::new(),
-            1 => "1 star".into(),
-            stars => format!("{stars} stars"),
-        };
-        let facts = [
-            ("Made by", listing.owner().to_owned()),
-            ("Version", entry.version),
-            ("On GitHub", stars),
-        ];
-        let facts = facts
-            .into_iter()
-            .filter(|(_, value)| !value.is_empty())
-            .map(|(name, value)| {
-                div()
-                    .flex()
-                    .justify_between()
-                    .gap(px(12.))
-                    .py(px(9.))
-                    .border_t_1()
-                    .border_color(colors.border)
-                    .child(div().text_color(colors.quiet).child(name))
-                    .child(div().min_w_0().truncate().child(value))
-            });
-        let access = match entry.kind {
-            Kind::Widget => {
-                "You see what it wants to do before it is installed. It can never do more."
-            }
-            Kind::Design | Kind::Style => {
-                "It only changes how widgets look. It has no access to anything."
-            }
-        };
-        let text = if entry.description.is_empty() {
-            &entry.about
-        } else {
-            &entry.description
-        };
-        div()
-            .id("listing")
-            .flex_1()
-            .min_w_0()
-            .overflow_y_scroll()
-            .px(px(28.))
-            .pt(px(4.))
-            .pb(px(28.))
-            .child(cover)
-            .child(
-                div()
-                    .mt(px(24.))
-                    .flex()
-                    .items_start()
-                    .gap(px(48.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_size(px(32.))
-                                    .line_height(px(38.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(entry.name.clone()),
-                            )
-                            .children(
-                                details::paragraphs(text)
-                                    .map(|text| div().mt(px(10.)).max_w(px(640.)).child(text)),
-                            )
-                            .child(
-                                div()
-                                    .mt(px(20.))
-                                    .flex()
-                                    .gap(px(8.))
-                                    .child(get)
-                                    .child(
-                                        self.button(
-                                            "repository",
-                                            "Look at the code",
-                                            colors.hover,
-                                            colors.ink,
-                                        )
-                                        .on_click(move |_, _, cx| cx.open_url(&page)),
-                                    )
-                                    .when(removable, |buttons| {
-                                        let text = if taken {
-                                            "Uninstall the other one"
-                                        } else {
-                                            "Uninstall"
-                                        };
-                                        let clear = gpui::transparent_black();
-                                        buttons.child(
-                                            self.button("remove-look", text, clear, colors.danger)
-                                                .on_click(cx.listener(move |shell, _, _, cx| {
-                                                    shell.discover.step =
-                                                        Some((unwanted.clone(), Step::Removing));
-                                                    cx.notify();
-                                                })),
-                                        )
-                                    }),
-                            )
-                            .when(taken, |text| {
-                                text.child(
-                                    div()
-                                        .mt(px(12.))
-                                        .max_w(px(560.))
-                                        .text_color(colors.quiet)
-                                        .child(
-                                            "You have something else with the same id. \
-                                             Uninstall that first to install this one.",
-                                        ),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .w(px(340.))
-                            .flex_none()
-                            .child(
-                                div()
-                                    .mb(px(18.))
-                                    .flex()
-                                    .gap(px(11.))
-                                    .child(div().h(px(21.)).flex().items_center().child(icon(
-                                        "lock",
-                                        16.,
-                                        colors.accent,
-                                    )))
-                                    .child(div().flex_1().min_w_0().child(access)),
-                            )
-                            .children(facts),
-                    ),
-            )
-            .into_any_element()
-    }
-
+    /// On its own page it is the main button.
     pub(super) fn get_button(
         &self,
-        place: &str,
         listing: &Listing,
-        colors: Colors,
+        is_main: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let busy = self
-            .discover
-            .step
-            .as_ref()
-            .filter(|(other, _)| other == listing);
-        let text: SharedString = match (busy, presence(listing)) {
-            (Some((_, Step::Fetching)), _) => "Getting it".into(),
-            (Some((_, Step::Installing)), _) => "Installing".into(),
+        let colors = self.colors;
+        let step = self.discover.step.as_ref();
+        let step = step.filter(|(other, _)| other == listing);
+        let busy = match step {
+            Some((_, Step::Fetching)) => Some("Getting it"),
+            Some((_, Step::Installing)) => Some("Installing"),
+            _ => None,
+        };
+        let presence = presence(listing);
+        let ready = busy.is_none() && matches!(presence, Presence::No | Presence::Older);
+        let version = &listing.entry.version;
+        let text: SharedString = match (busy, presence) {
+            (Some(text), _) => text.into(),
             (_, Presence::No) => "Get".into(),
+            (_, Presence::Older) if is_main && !version.is_empty() => {
+                format!("Update to {version}").into()
+            }
             (_, Presence::Older) => "Update".into(),
             (_, Presence::Yes) => "Installed".into(),
             (_, Presence::Taken) => "Name is taken".into(),
-            (_, Presence::Needs(widget)) => format!("Needs {widget}").into(),
+            (_, Presence::Needs(widget)) => format!("Needs {}", self.name_of(&widget)).into(),
         };
-        let ready = matches!(&*text, "Get" | "Update");
+        let (back, ink) = match (ready, is_main) {
+            (true, true) => (colors.main, colors.on_main),
+            (true, false) => (colors.hover, colors.ink),
+            _ => (gpui::transparent_black(), colors.quiet),
+        };
         let listing = listing.clone();
-        let button = self.button("get", text, colors.accent, colors.on_accent);
-        div()
-            .id(SharedString::from(format!("{place} {}", key(&listing))))
-            .flex_none()
-            .child(match ready {
-                true => button.on_click(cx.listener(move |shell, _, _, cx| {
+        ui::button("get", text, back, ink)
+            .gap(px(8.))
+            .children(busy.map(|_| spinner("getting", colors)))
+            .when(ready, |button| {
+                button.on_click(cx.listener(move |shell, _, _, cx| {
                     shell.fetch(listing.clone(), cx);
-                })),
-                false => button.bg(colors.hover).text_color(colors.quiet),
+                }))
             })
             .into_any_element()
     }
 
-    pub(super) fn question(&self, colors: Colors, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (listing, step) = self.discover.step.as_ref()?;
-        let (title, content, buttons) = match step {
-            Step::Fetching | Step::Installing => return None,
-            Step::Failed(reason) => (
-                format!("{} wasn't installed", listing.entry.name),
-                div().child(reason.clone()),
-                vec![self.close("OK", colors, cx)],
-            ),
-            Step::Removing => {
-                let unwanted = listing.clone();
-                let yes = self
-                    .button("remove-yes", "Uninstall", colors.danger, colors.panel)
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.remove_look(&unwanted, cx);
-                    }));
-                (
-                    format!("Uninstall {}?", listing.entry.name),
-                    div().child("Widgets that use it go back to a style you have."),
-                    vec![yes, self.close("Keep it", colors, cx)],
-                )
-            }
-            Step::Asking(bundle) => {
-                let About::Widget(manifest) = &bundle.about else {
-                    return None;
-                };
-                let (listing_, bundle_) = (listing.clone(), bundle.clone());
-                let verb = match presence(listing) {
-                    Presence::Older => "Update",
-                    _ => "Install",
-                };
-                let yes = self
-                    .button("install", verb, colors.accent, colors.on_accent)
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.install(listing_.clone(), bundle_.clone(), cx);
-                    }));
-                let content = div()
-                    .child("It will be able to:")
-                    .child(div().my(px(14.)).child(details::grants(manifest, colors)))
-                    .child(div().text_color(colors.quiet).child(format!(
-                        "Nobody has checked it, but it can't do anything else. It is from {}.",
-                        listing.repository
-                    )));
-                (
-                    format!("{verb} {}?", bundle.name()),
-                    content,
-                    vec![yes, self.close("Cancel", colors, cx)],
-                )
-            }
+    pub(super) fn question(
+        &mut self,
+        radius: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let colors = self.colors;
+        let Some((title, content, buttons)) = self.asked(cx) else {
+            self.motion.forget("question");
+            return None;
         };
+        let share = self.motion.appear("question");
         Some(
             div()
                 .absolute()
                 .inset_0()
-                .size_full()
                 .occlude()
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(rgba(0x00000070))
+                .rounded(radius)
+                .bg(rgba(0x00000080))
+                .opacity(share)
                 .child(
                     div()
                         .w(px(430.))
-                        .p(px(24.))
-                        .rounded(px(18.))
+                        .p(px(20.))
+                        .rounded(px(round::WINDOW))
                         .border_1()
                         .border_color(colors.border)
-                        .bg(colors.panel)
+                        .bg(colors.pop)
                         .shadow_xl()
+                        .child(nav::title(title).mb(px(10.)))
+                        .child(content)
                         .child(
                             div()
-                                .mb(px(12.))
-                                .text_size(px(21.))
-                                .line_height(px(27.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(title),
-                        )
-                        .child(content)
-                        .child(div().mt(px(22.)).flex().gap(px(8.)).children(buttons)),
+                                .mt(px(20.))
+                                .mr(px(-DIALOG_PULL))
+                                .mb(px(-DIALOG_PULL))
+                                .flex()
+                                .justify_end()
+                                .gap(px(8.))
+                                .children(buttons),
+                        ),
                 )
                 .into_any_element(),
         )
     }
 
-    fn close(
-        &self,
-        text: &'static str,
-        colors: Colors,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<Div> {
-        self.button("close-question", text, colors.hover, colors.ink)
+    fn asked(&self, cx: &mut Context<Self>) -> Option<Question> {
+        let colors = self.colors;
+        if let Some(unwanted) = &self.unwanted {
+            return Some(self.are_you_sure(unwanted, cx));
+        }
+        let (listing, step) = self.discover.step.as_ref()?;
+        Some(match step {
+            Step::Fetching | Step::Installing => return None,
+            Step::Failed(reason) => (
+                format!("{} wasn't installed", listing.entry.name),
+                div().child(reason.clone()),
+                vec![self.close("OK", cx)],
+            ),
+            Step::Asking(bundle) => {
+                let About::Widget(manifest) = &bundle.about else {
+                    return None;
+                };
+                let accepted = (listing.clone(), bundle.clone());
+                let verb = match presence(listing) {
+                    Presence::Older => "Update",
+                    _ => "Install",
+                };
+                let yes = self.main_button("install", verb).on_click(cx.listener(
+                    move |shell, _, _, cx| {
+                        let (listing, bundle) = accepted.clone();
+                        shell.install(listing, bundle, cx);
+                    },
+                ));
+                let content = div()
+                    .child("It will be able to:")
+                    .child(div().my(px(14.)).child(info::grants(manifest, colors)))
+                    .child(div().text_color(colors.quiet).child(format!(
+                        "It can't do anything else. Nobody has checked it, and it is from {}.",
+                        listing.repository
+                    )));
+                (
+                    format!("{verb} {}?", bundle.name()),
+                    content,
+                    vec![self.close("Cancel", cx), yes],
+                )
+            }
+        })
+    }
+
+    pub(super) fn close(&self, text: &'static str, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        self.button("close-question", text)
             .on_click(cx.listener(|shell, _, _, cx| {
-                shell.discover.step = None;
+                shell.close_question();
                 cx.notify();
             }))
+    }
+}
+
+/// Gray cards for the time it takes to load.
+fn placeholders(wide: f32, colors: Colors) -> Div {
+    let (_, width) = cards(wide);
+    let card = |_| {
+        div()
+            .child(
+                div()
+                    .w(px(width))
+                    .h(px(COVER))
+                    .rounded(px(round::PANEL))
+                    .bg(colors.hover),
+            )
+            .child(
+                div()
+                    .mt(px(14.))
+                    .w(px(width * 0.4))
+                    .h(px(12.))
+                    .rounded(px(6.))
+                    .bg(colors.hover),
+            )
+            .into_any_element()
+    };
+    div()
+        .pt(px(4.))
+        .child(grid(wide, (0..PLACEHOLDERS).map(card).collect()))
+}
+
+/// Widgets that can't reach anything don't have to be asked about.
+fn needs_consent(bundle: &Bundle) -> bool {
+    match &bundle.about {
+        About::Widget(manifest) => !manifest.permissions.describe().is_empty(),
+        _ => false,
     }
 }
 

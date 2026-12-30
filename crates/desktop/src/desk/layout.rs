@@ -1,5 +1,22 @@
-use crate::config::{GAP, PITCH, height, width};
+use crate::config::{self, scale};
 use trilith_runtime::manifest::Size;
+
+/// On the desktop, where all widgets may be larger or smaller than usual.
+pub fn width(size: Size) -> f32 {
+    config::width(size) * scale()
+}
+
+pub fn height(size: Size) -> f32 {
+    config::height(size) * scale()
+}
+
+pub fn gap() -> f32 {
+    config::GAP * scale()
+}
+
+pub fn pitch() -> f32 {
+    config::PITCH * scale()
+}
 
 /// Cells from the left and top, or from the right and bottom when negative.
 pub type Spot = (i32, i32);
@@ -13,7 +30,7 @@ pub struct Area {
 }
 
 pub fn margin(cells: i32) -> f32 {
-    GAP + (if cells < 0 { -cells - 1 } else { cells }) as f32 * PITCH
+    gap() + (if cells < 0 { -cells - 1 } else { cells }) as f32 * pitch()
 }
 
 impl Area {
@@ -56,7 +73,7 @@ impl Area {
     }
 
     fn is_free(&self, others: &[Self]) -> bool {
-        let gap = GAP - 0.5;
+        let gap = gap() - 0.5;
         !others.iter().any(|other| {
             self.left < other.right + gap
                 && other.left < self.right + gap
@@ -82,11 +99,11 @@ pub fn snap(
     others: &[Area],
     screen: (f32, f32),
 ) -> Option<Spot> {
-    const REACH: f32 = 2.5 * PITCH;
+    let reach = 2.5 * pitch();
     const DETOUR: f32 = 20.;
     let axis = |wanted: f32, length: f32, screen: f32, edges: Vec<(f32, f32)>| {
-        let count = (screen / PITCH) as i32;
-        let wanted = wanted.min(screen - GAP - length).max(GAP);
+        let count = (screen / pitch()) as i32;
+        let wanted = wanted.min(screen - gap() - length).max(gap());
         let far = wanted + length / 2. > screen / 2.;
         (-count..count)
             .filter_map(|cells| {
@@ -96,7 +113,7 @@ pub fn snap(
                     margin(cells)
                 };
                 let mut away = (start - wanted).abs();
-                if start < 0. || start + length > screen || away > REACH {
+                if start < 0. || start + length > screen || away > reach {
                     return None;
                 }
                 let lines_up = |edge: f32| (start - edge).abs() < 0.5;
@@ -217,7 +234,7 @@ mod tests {
         let first = area((0, 0), small);
         let spot = snap((90., 16.), small, &[first], SCREEN).unwrap();
         assert_eq!(spot, (2, 0));
-        assert_eq!(area(spot, small).left - first.right, GAP);
+        assert_eq!(area(spot, small).left - first.right, gap());
         let right = area((-11, 0), small);
         let below = snap((right.left - 8., 210.), small, &[right], SCREEN).unwrap();
         assert_eq!(area(below, small).left, right.left);

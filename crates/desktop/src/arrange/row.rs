@@ -254,7 +254,7 @@ impl Arrange {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(10.))
+                .rounded(px(round::CONTROL))
                 .when(on, |arrow| {
                     arrow
                         .cursor_pointer()
@@ -274,6 +274,8 @@ impl Arrange {
                 let on = worn.as_ref().is_some_and(|(design, style)| {
                     *design == offer.slot.design && (design.is_some() || *style == offer.slot.style)
                 });
+                let tile = offer.tile.as_ref();
+                let radius = tile.map_or(0., |tile| tile.read(cx).radius());
                 let picture = div()
                     .id(index)
                     .relative()
@@ -282,7 +284,6 @@ impl Arrange {
                     .child(
                         div()
                             .size_full()
-                            .overflow_hidden()
                             .opacity(offer.seen)
                             .children(offer.tile.clone()),
                     )
@@ -299,7 +300,7 @@ impl Arrange {
                             div()
                                 .absolute()
                                 .inset(px(-6.))
-                                .rounded(px(16.))
+                                .rounded(px(round::around(radius, 6.)))
                                 .border_2()
                                 .border_color(colors.accent),
                         )
@@ -380,7 +381,7 @@ impl Arrange {
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .rounded(px(9.))
+                        .rounded(px(round::CONTROL))
                         .cursor_pointer()
                         .hover(|style| style.bg(colors.hover))
                         .child(icon("caret-left", 16., colors.ink))
@@ -439,7 +440,7 @@ impl Arrange {
                 .px(px(18.))
                 .flex()
                 .items_center()
-                .rounded(px(10.))
+                .rounded(px(round::CONTROL))
                 .text_size(px(15.))
                 .cursor_pointer()
         };
@@ -452,7 +453,7 @@ impl Arrange {
             .flex()
             .gap(px(4.))
             .p(px(5.))
-            .rounded(px(15.))
+            .rounded(px(round::around(round::CONTROL, 5.)))
             .bg(colors.back)
             .border_1()
             .border_color(colors.border)
@@ -478,7 +479,7 @@ impl Arrange {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(10.))
+                    .rounded(px(round::CONTROL))
                     .cursor_pointer()
                     .hover(|style| style.bg(colors.hover))
                     .child(icon(

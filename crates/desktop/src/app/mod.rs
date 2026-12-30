@@ -1,29 +1,36 @@
-mod details;
 mod develop;
 mod discover;
 mod editor;
 mod frame;
 mod icons;
-mod list;
+mod info;
+mod inspector;
+mod installed;
+mod map;
+mod mirrors;
+mod motion;
+mod nav;
+mod options;
 mod previews;
 mod remote;
 mod settings;
+mod unwanted;
 
-use crate::packages::update::{self, Version};
+use crate::packages::update::Version;
 use crate::{
     arrange,
-    config::{Slot, Value},
+    config::{self, Config, Slot, Value},
     desk::{
         self, Desk,
-        looks::{self, Look},
+        looks::{self, Look, Preview},
     },
     packages::{
         self,
         bundle::{self, Kind, Origin},
     },
     startup,
-    tile::Mark,
-    ui::{self, Colors, input::TextInput},
+    tile::{Mark, style::Style},
+    ui::{self, Colors, input::TextInput, round},
 };
 use anyhow::Context as _;
 use develop::Develop;
@@ -31,98 +38,116 @@ pub use develop::{BENCH, answer_bench};
 use discover::Discover;
 use editor::Editor;
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, RenderImage, ScrollHandle,
-    SharedString, Subscription, Task, TitlebarOptions, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowDecorations, WindowOptions, div, prelude::*, px, size,
+    App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, ObjectFit,
+    Pixels, Point, RenderImage, ScrollHandle, SharedString, Subscription, Task, TitlebarOptions,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowOptions, div, img,
+    point, prelude::*, px, size,
 };
 use icons::Icons;
+use image::imageops::FilterType;
+use info::Info;
+use installed::Item;
+use map::Map;
+use mirrors::Mirrors;
+use motion::Motions;
+use options::Options;
 use previews::Previews;
 use remote::Remote;
 use settings::{Field, Typing};
-use std::{collections::HashMap, path::Path, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    path::Path,
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
 use trilith_runtime::{Manifest, Setting};
+use unwanted::Unwanted;
 
-const PICTURE: u32 = 1600;
-
-struct Item {
-    manifest: Arc<Manifest>,
-    /// Where it was downloaded from, if it was.
-    origin: Option<Origin>,
-    looks: Vec<Look>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-enum Page {
-    Placed(String),
-    Stored(String),
-}
+const PICTURE: u32 = 2400;
+/// The width of the wallpaper while it is blurred, which is a lot faster than
+/// with the full one, and afterwards.
+const CALM: (u32, u32) = (160, 1024);
+const MOST_STEPS: usize = 60;
+const TOAST: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Tab {
     Desktop,
     Installed,
     Discover,
-    Develop,
-}
-
-impl Tab {
-    fn has_widgets(self) -> bool {
-        matches!(self, Self::Desktop | Self::Installed)
-    }
-}
-
-/// A part of the page of a widget.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Part {
-    Look,
+    Styles,
     Settings,
-    About,
+}
+
+/// A style that widgets can wear.
+struct Dress {
+    id: String,
+    name: String,
+    style: Style,
+    is_own: bool,
+}
+
+struct Toast {
+    text: SharedString,
+    undo: bool,
+    shows: bool,
+    _ends: Task<()>,
 }
 
 pub struct Shell {
-    items: Vec<Item>,
-    page: Option<Page>,
+    colors: Colors,
     tab: Tab,
-    /// Which of the two tabs with widgets was open last.
-    shelf: Tab,
-    /// The page of the other one, with its draft and what that is based on.
-    aside: (Option<Page>, Option<Slot>, Option<Slot>),
+    items: Vec<Item>,
+    dresses: Vec<Dress>,
+    map: Map,
+    mirrors: Mirrors,
+    motion: Motions,
+    /// The widget on the desktop whose settings are open.
+    chosen: Option<String>,
+    large: bool,
+    /// The pages on top of the tab, the last one is shown.
+    info: Vec<Info>,
+    /// Shrinks back to where it came from.
+    leaving: Option<Info>,
+    scroll: ScrollHandle,
+    info_scroll: ScrollHandle,
+    /// Of the words below the picture, to know how far to scroll.
+    info_height: Rc<Cell<f32>>,
+    /// Where the pages begin in the window.
+    corner: Point<Pixels>,
+    /// Where the pictures of the widgets are in the window.
+    covers: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
+    past: Vec<Config>,
+    toast: Option<Toast>,
     discover: Discover,
     develop: Develop,
     editor: Option<Entity<Editor>>,
     icons: Option<Icons>,
-    draft: Option<Slot>,
-    base: Option<Slot>,
-    slow: bool,
+    options: Options,
     filter: Entity<TextInput>,
     previews: Previews,
     picture: Option<Arc<RenderImage>>,
-    part: Part,
+    calm: Option<Arc<RenderImage>>,
     fields: Vec<Field>,
     typing: Option<Typing>,
     flipped: Option<String>,
-    /// The one under the pointer in the list.
-    pointed: Option<String>,
     remotes: HashMap<String, Remote>,
-    uninstalling: bool,
-    problem: Option<SharedString>,
+    unwanted: Option<Unwanted>,
     newer: Option<Version>,
-    at_login: bool,
     focus: FocusHandle,
-    scroll: ScrollHandle,
-    _tasks: [Task<()>; 3],
+    painting: Task<()>,
     _following: [Subscription; 3],
 }
 
 /// Opens the settings of a widget if one is given.
 pub fn open(instance: Option<&str>, cx: &mut App) {
-    let page = instance.map(|instance| Page::Placed(instance.into()));
+    let instance = instance.map(str::to_owned);
     if let Some(window) = cx.global::<Desk>().app {
         let shown = window.update(cx, |shell, window, cx| {
-            if let Some(page) = page.clone() {
-                shell.go(Tab::Desktop, cx);
-                shell.turn_to(page, cx);
-                shell.show(Part::Settings, cx);
+            if let Some(instance) = instance.clone() {
+                shell.show(instance, cx);
             }
             window.activate_window();
         });
@@ -137,17 +162,17 @@ pub fn open(instance: Option<&str>, cx: &mut App) {
         }),
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(1320.), px(840.)),
+            size(px(1312.), px(904.)),
             cx,
         ))),
-        window_min_size: Some(size(px(860.), px(600.))),
+        window_min_size: Some(size(px(960.), px(640.))),
         window_background: WindowBackgroundAppearance::Transparent,
         window_decorations: Some(WindowDecorations::Client),
         app_id: Some("dev.megalith.Trilith".into()),
         ..Default::default()
     };
     let opened = cx.open_window(options, move |window, cx| {
-        cx.new(|cx| Shell::new(page, window, cx))
+        cx.new(|cx| Shell::new(instance, window, cx))
     });
     cx.spawn(async move |cx| match opened.await {
         Ok(window) => cx.update(|cx| cx.global_mut::<Desk>().app = Some(window)),
@@ -156,12 +181,15 @@ pub fn open(instance: Option<&str>, cx: &mut App) {
     .detach();
 }
 
-pub fn picture(path: &Path) -> anyhow::Result<RenderImage> {
-    let picture = image::ImageReader::open(path)?
+fn read(path: &Path) -> anyhow::Result<image::DynamicImage> {
+    image::ImageReader::open(path)?
         .with_guessed_format()?
         .decode()
-        .with_context(|| format!("couldn't read {}", path.display()))?;
-    Ok(for_screen(picture))
+        .with_context(|| format!("couldn't read {}", path.display()))
+}
+
+pub fn picture(path: &Path) -> anyhow::Result<RenderImage> {
+    Ok(for_screen(read(path)?))
 }
 
 fn for_screen(picture: image::DynamicImage) -> RenderImage {
@@ -197,48 +225,7 @@ fn mark(chosen: Option<&str>, pointed: Option<&str>, cx: &mut App) {
 }
 
 impl Shell {
-    fn new(page: Option<Page>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let reading = cx.background_executor().spawn(async {
-            let (path, _) = desk::background::current()?;
-            picture(&path)
-                .inspect_err(|error| eprintln!("trilith: {error:#}"))
-                .ok()
-        });
-        let painting = cx.spawn(async move |this, cx| {
-            if let Some(picture) = reading.await {
-                let _ = this.update(cx, |shell, cx| {
-                    shell.picture = Some(Arc::new(picture));
-                    cx.notify();
-                });
-            }
-        });
-        let ticking = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                let update = this.update(cx, |shell, cx| {
-                    if shell.tab.has_widgets() {
-                        cx.notify();
-                    }
-                });
-                if update.is_err() {
-                    return;
-                }
-            }
-        });
-        let looking = if cx.global::<Desk>().config.updates {
-            let asking = cx.background_executor().spawn(async { update::newer() });
-            cx.spawn(async move |this, cx| match asking.await {
-                Ok(newer) => {
-                    let _ = this.update(cx, |shell, cx| {
-                        shell.newer = newer;
-                        cx.notify();
-                    });
-                }
-                Err(error) => eprintln!("trilith: couldn't look for a new version: {error:#}"),
-            })
-        } else {
-            Task::ready(())
-        };
+    fn new(instance: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let filter = cx.new(|cx| {
             let mut input = TextInput::new(cx);
             input.placeholder = "Search".into();
@@ -247,7 +234,7 @@ impl Shell {
         });
         let following = [
             cx.observe(&filter, |_, _, cx| cx.notify()),
-            cx.observe_global::<Desk>(|shell, cx| shell.check_page(cx)),
+            cx.observe_global::<Desk>(Self::follow),
             cx.observe_window_activation(window, |shell, window, cx| {
                 if window.is_window_active() {
                     shell.reload(cx);
@@ -258,73 +245,117 @@ impl Shell {
         cx.on_release(|_, cx| mark(None, None, cx)).detach();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        let shelf = if cx.global::<Desk>().config.widgets.is_empty() {
-            Tab::Installed
-        } else {
-            Tab::Desktop
-        };
         let mut shell = Self {
+            colors: Colors::of(window),
+            tab: Tab::Desktop,
             items: Vec::new(),
-            page: None,
-            tab: shelf,
-            shelf,
-            aside: (None, None, None),
+            dresses: Vec::new(),
+            map: Map::default(),
+            mirrors: Mirrors::default(),
+            motion: Motions::default(),
+            chosen: None,
+            large: false,
+            info: Vec::new(),
+            leaving: None,
+            scroll: ScrollHandle::new(),
+            info_scroll: ScrollHandle::new(),
+            info_height: Rc::default(),
+            corner: Point::default(),
+            covers: Rc::default(),
+            past: Vec::new(),
+            toast: None,
             discover: Discover::default(),
             develop: Develop::default(),
             editor: None,
             icons: None,
-            draft: None,
-            base: None,
-            slow: false,
+            options: Options::default(),
             filter,
             previews: Previews::default(),
             picture: None,
-            part: Part::Look,
+            calm: None,
             fields: Vec::new(),
             typing: None,
             flipped: None,
-            pointed: None,
             remotes: HashMap::new(),
-            uninstalling: false,
-            problem: None,
+            unwanted: None,
             newer: None,
-            at_login: false,
             focus,
-            scroll: ScrollHandle::new(),
-            _tasks: [painting, ticking, looking],
+            painting: Task::ready(()),
             _following: following,
         };
         shell.reload(cx);
-        if let Some(page) = page {
-            shell.turn_to(page, cx);
-            shell.show(Part::Settings, cx);
+        shell.paint(cx);
+        if cx.global::<Desk>().config.updates {
+            shell.look_for_version(false, cx);
+        }
+        if instance.is_some() {
+            shell.choose(instance, cx);
         }
         shell
     }
 
-    fn reload(&mut self, cx: &mut Context<Self>) {
-        self.at_login = startup::at_login();
-        self.items = packages::widgets()
-            .into_iter()
-            .map(|manifest| Item {
-                looks: looks::looks(&manifest, cx),
-                origin: bundle::origin(&bundle::find(Kind::Widget, &manifest.id, None))
-                    .filter(|origin| !origin.repository.is_empty()),
-                manifest: Arc::new(manifest),
-            })
-            .collect();
-        self.check_page(cx);
+    fn paint(&mut self, cx: &mut Context<Self>) {
+        let read = || {
+            let (path, _) = desk::background::current()?;
+            let picture = read(&path)
+                .inspect_err(|error| eprintln!("trilith: {error:#}"))
+                .ok()?;
+            let calm = picture
+                .thumbnail(CALM.0, CALM.0)
+                .blur(CALM.0 as f32 / 14.)
+                .resize(CALM.1, CALM.1, FilterType::Triangle);
+            Some((for_screen(picture), for_screen(calm)))
+        };
+        self.painting = Self::in_background(cx, read, |shell, pictures, _| {
+            if let Some((picture, calm)) = pictures {
+                shell.picture = Some(Arc::new(picture));
+                shell.calm = Some(Arc::new(calm));
+            }
+        });
     }
 
-    fn pages(&self, cx: &App) -> Vec<Page> {
-        if self.shelf == Tab::Installed {
-            let ids = self.items.iter().map(|item| item.manifest.id.clone());
-            return ids.map(Page::Stored).collect();
+    fn in_background<T: Send + 'static>(
+        cx: &mut Context<Self>,
+        work: impl FnOnce() -> T + Send + 'static,
+        then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) -> Task<()> {
+        let working = cx.background_executor().spawn(async move { work() });
+        cx.spawn(async move |this, cx| {
+            let result = working.await;
+            let _ = this.update(cx, |shell, cx| {
+                then(shell, result, cx);
+                cx.notify();
+            });
+        })
+    }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        self.options.at_login = startup::at_login();
+        self.items = installed::items(cx);
+        let own = packages::own_styles();
+        let styles = packages::styles().into_iter().filter_map(|entry| {
+            Some(Dress {
+                style: Style::load(&entry.id, cx).ok()?,
+                is_own: own.iter().any(|own| own.id == entry.id),
+                id: entry.id,
+                name: entry.name,
+            })
+        });
+        self.dresses = styles.collect();
+        self.develop.look_again();
+        self.follow(cx);
+    }
+
+    /// The desktop may have changed.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let desk = cx.global::<Desk>();
+        if self.chosen.as_ref().is_some_and(|name| {
+            let slot = desk.slot(name);
+            slot.is_none_or(|slot| desk.screen_of(slot).is_none())
+        }) {
+            self.choose(None, cx);
         }
-        let placed = cx.global::<Desk>().config.widgets.iter();
-        placed
-            .map(|slot| Page::Placed(slot.instance.clone()))
-            .collect()
+        cx.notify();
     }
 
     fn matches(&self, texts: &[&str], cx: &App) -> bool {
@@ -333,143 +364,142 @@ impl Shell {
         wanted.split_whitespace().all(|word| texts.contains(word))
     }
 
-    fn check_page(&mut self, cx: &mut Context<Self>) {
-        let pages = self.pages(cx);
+    fn choose(&mut self, instance: Option<String>, cx: &mut Context<Self>) {
+        self.settle(cx);
+        self.chosen = instance;
+        self.flipped = None;
+        match self.chosen {
+            Some(_) => self.fields = self.make_fields(cx),
+            None => self.large = false,
+        }
         cx.notify();
-        if self.page.as_ref().is_some_and(|page| pages.contains(page)) {
-            self.follow(cx);
-            return;
-        }
-        let slot = self.draft.as_ref().or(self.aside.1.as_ref());
-        let id = slot.map(|slot| slot.id.clone());
-        let same = pages.iter().find(|page| match page {
-            Page::Placed(name) => {
-                let slot = cx.global::<Desk>().slot(name);
-                slot.map(|slot| &slot.id) == id.as_ref()
-            }
-            Page::Stored(other) => Some(other) == id.as_ref(),
-        });
-        match same.or(pages.first()).cloned() {
-            Some(page) => self.turn_to(page, cx),
-            None => self.page = None,
-        }
-    }
-
-    fn follow(&mut self, cx: &App) {
-        let Some(Page::Placed(name)) = &self.page else {
-            return;
-        };
-        let now = cx.global::<Desk>().slot(name).cloned();
-        if now == self.base {
-            return;
-        }
-        let looks = |slot: &Slot| {
-            (
-                slot.design.clone(),
-                slot.style.clone(),
-                slot.size.clone(),
-                slot.settings.clone(),
-            )
-        };
-        match (&now, &mut self.draft) {
-            (Some(now), Some(draft)) if self.base.as_ref().map(looks) == Some(looks(now)) => {
-                (draft.x, draft.y) = (now.x, now.y);
-            }
-            _ => self.draft = now.clone(),
-        }
-        self.base = now;
-    }
-
-    fn show(&mut self, part: Part, cx: &mut Context<Self>) {
-        self.part = part;
-        self.uninstalling = false;
-        self.scroll.set_offset(Default::default());
-        cx.notify();
-    }
-
-    fn turn_to(&mut self, page: Page, cx: &mut Context<Self>) {
-        if self.page.as_ref() == Some(&page) {
-            return;
-        }
-        self.draft = match &page {
-            Page::Placed(name) => cx.global::<Desk>().slot(name).cloned(),
-            Page::Stored(id) => Some(Slot::new(id, (0, 0))),
-        };
-        self.base = match &page {
-            Page::Placed(_) => self.draft.clone(),
-            Page::Stored(_) => None,
-        };
-        self.page = Some(page);
-        self.start_page(cx);
     }
 
     fn go(&mut self, tab: Tab, cx: &mut Context<Self>) {
-        self.tab = tab;
-        if tab.has_widgets() && self.shelf != tab {
-            self.shelf = tab;
-            let now = (self.page.take(), self.draft.take(), self.base.take());
-            (self.page, self.draft, self.base) = std::mem::replace(&mut self.aside, now);
-            self.start_page(cx);
-            self.check_page(cx);
+        self.close_pages(cx);
+        self.choose(None, cx);
+        if self.tab != tab {
+            self.tab = tab;
+            self.filter.update(cx, |input, cx| input.set_text("", cx));
+            self.scroll.set_offset(Default::default());
+            self.turn_page();
+        }
+        match tab {
+            Tab::Discover => self.search(false, cx),
+            Tab::Settings => self.look_at_github(cx),
+            _ => {}
         }
         cx.notify();
     }
 
-    fn start_page(&mut self, cx: &mut Context<Self>) {
-        self.flipped = None;
-        self.typing = None;
-        self.uninstalling = false;
-        self.problem = None;
-        self.scroll.set_offset(Default::default());
-        self.fields = self.make_fields(cx);
-        cx.notify();
-    }
-
-    fn slot(&self) -> Option<&Slot> {
-        self.page.as_ref().and(self.draft.as_ref())
-    }
-
-    fn is_changed(&self, manifest: &Manifest) -> bool {
-        let (Some(draft), Some(base)) = (&self.draft, &self.base) else {
-            return false;
-        };
-        let size = |slot| desk::size_of(slot, Some(manifest));
-        let mut settings = manifest.settings.keys();
-        (&draft.design, &draft.style) != (&base.design, &base.style)
-            || size(draft) != size(base)
-            || settings.any(|name| {
-                looks::setting(manifest, draft, name) != looks::setting(manifest, base, name)
-            })
-    }
-
-    fn apply(&mut self, cx: &mut Context<Self>) {
-        let (Some(Page::Placed(name)), Some(draft)) = (&self.page, self.draft.clone()) else {
-            return;
-        };
-        let item = self.item(&draft.id);
-        let wanted = desk::size_of(&draft, item.map(|item| &*item.manifest));
-        if cx.global::<Desk>().arranging.is_some() || desk::room(name, &[wanted], cx).is_none() {
-            return;
+    /// Leaves everything that is open on top of a tab.
+    fn close_pages(&mut self, cx: &mut Context<Self>) {
+        if !self.info.is_empty() || self.icons.is_some() || self.develop.is_open() {
+            self.turn_page();
         }
-        desk::edit_slot(name, cx, |slot| {
-            slot.design = draft.design;
-            slot.style = draft.style;
-            slot.settings = draft.settings;
-            slot.size = Some(wanted.to_string());
+        self.info.clear();
+        self.leaving = None;
+        self.icons = None;
+        self.unwanted = None;
+        self.close_editor(cx);
+    }
+
+    /// The new page fades in, and the message of the old one goes.
+    fn turn_page(&mut self) {
+        self.motion.set("page", [0.; 4]);
+        if let Some(toast) = &mut self.toast {
+            toast.shows = false;
+        }
+    }
+
+    fn say(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.toast_up(text.into(), false, cx);
+    }
+
+    fn toast_up(&mut self, text: SharedString, undo: bool, cx: &mut Context<Self>) {
+        let ends = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TOAST).await;
+            let _ = this.update(cx, |shell, cx| {
+                if let Some(toast) = &mut shell.toast {
+                    toast.shows = false;
+                }
+                cx.notify();
+            });
         });
-        self.follow(cx);
+        self.motion.forget("toast");
+        self.toast = Some(Toast {
+            text,
+            undo,
+            shows: true,
+            _ends: ends,
+        });
         cx.notify();
+    }
+
+    fn may_edit(&mut self, cx: &mut Context<Self>) -> bool {
+        let free = cx.global::<Desk>().arranging.is_none();
+        if !free {
+            self.say("Finish editing on the desktop first", cx);
+        }
+        free
+    }
+
+    /// Changes the settings at once. They can be undone.
+    fn edit(
+        &mut self,
+        toast: Option<String>,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Config),
+    ) {
+        if !self.may_edit(cx) {
+            return;
+        }
+        let before = cx.global::<Desk>().config.clone();
+        desk::edit(cx, change);
+        if cx.global::<Desk>().config != before {
+            self.past.push(before);
+            let extra = self.past.len().saturating_sub(MOST_STEPS);
+            self.past.drain(..extra);
+            if let Some(toast) = toast {
+                self.toast_up(toast.into(), true, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn edit_slot(
+        &mut self,
+        instance: &str,
+        toast: Option<String>,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Slot),
+    ) {
+        self.edit(toast, cx, |config| {
+            let mut slots = config.widgets.iter_mut();
+            if let Some(slot) = slots.find(|slot| slot.instance == instance) {
+                change(slot);
+            }
+        });
+    }
+
+    fn undo(&mut self, cx: &mut Context<Self>) {
+        self.typing = None;
+        if self.past.is_empty() || !self.may_edit(cx) {
+            return;
+        }
+        if let Some(before) = self.past.pop() {
+            desk::edit(cx, |config| *config = before);
+            if let Some(toast) = &mut self.toast {
+                toast.shows = false;
+            }
+            self.reload(cx);
+        }
     }
 
     fn wear_everywhere(&mut self, style: String, cx: &mut Context<Self>) {
-        if cx.global::<Desk>().arranging.is_some() {
-            return;
-        }
-        // Other changes here stay unapplied.
-        for slot in [&mut self.draft, &mut self.base].into_iter().flatten() {
-            slot.style = None;
-        }
-        desk::edit(cx, |config| {
+        let name = self.dress_name(&style);
+        let toast = format!("Every widget wears {name} now");
+        self.edit(Some(toast), cx, |config| {
             for slot in &mut config.widgets {
                 slot.style = None;
             }
@@ -478,94 +508,86 @@ impl Shell {
         self.reload(cx);
     }
 
-    fn reset(&mut self, cx: &mut Context<Self>) {
-        self.draft = self.base.clone();
-        self.flipped = None;
-        self.typing = None;
-        cx.notify();
+    fn placed(&self, id: &str, cx: &App) -> Option<String> {
+        let mut slots = cx.global::<Desk>().config.widgets.iter();
+        let slot = slots.find(|slot| slot.id == id)?;
+        Some(slot.instance.clone())
+    }
+
+    fn show(&mut self, instance: String, cx: &mut Context<Self>) {
+        self.go(Tab::Desktop, cx);
+        self.choose(Some(instance), cx);
+    }
+
+    fn dress_name(&self, id: &str) -> String {
+        let dress = self.dresses.iter().find(|dress| dress.id == id);
+        dress.map_or(id.into(), |dress| dress.name.clone())
     }
 
     fn item(&self, id: &str) -> Option<&Item> {
         self.items.iter().find(|item| item.manifest.id == id)
     }
 
-    fn change(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Slot)) {
-        if let Some(draft) = &mut self.draft {
-            change(draft);
-        }
-        cx.notify();
-    }
-
-    fn add(&mut self, cx: &mut Context<Self>) {
-        if let Some(slot) = self.draft.clone() {
-            cx.defer(move |cx| arrange::open_with(Some(slot), cx));
+    fn move_to(&mut self, instance: &str, screen: &str, cx: &mut Context<Self>) {
+        match desk::moved_to(instance, screen, cx) {
+            Some(moved) => self.edit_slot(instance, None, cx, |slot| *slot = moved),
+            None => self.say(format!("{screen} has no room for it"), cx),
         }
     }
 
-    fn move_to(&mut self, screen: &str, cx: &mut Context<Self>) {
-        let Some(Page::Placed(name)) = &self.page else {
-            return;
+    fn remove(&mut self, instance: &str, cx: &mut Context<Self>) {
+        let desk = cx.global::<Desk>();
+        let name = desk.slot(instance).map(|slot| self.name_of(&slot.id));
+        let name = name.unwrap_or_else(|| "The widget".into());
+        self.choose(None, cx);
+        self.edit(Some(format!("{name} is off your desktop")), cx, |config| {
+            config.widgets.retain(|slot| slot.instance != instance);
+        });
+    }
+
+    /// Puts it at the first free place and shows it there.
+    fn add(&mut self, slot: Slot, cx: &mut Context<Self>) {
+        let Some(slot) = desk::placed_near(slot, cx.global::<Desk>()) else {
+            return self.say("There is no room left on the desktop", cx);
         };
-        if cx.global::<Desk>().arranging.is_some() {
-            return;
+        let name = self.name_of(&slot.id);
+        let instance = slot.instance.clone();
+        self.go(Tab::Desktop, cx);
+        self.edit(Some(format!("{name} is on your desktop")), cx, |config| {
+            config.widgets.push(slot);
+        });
+        if cx.global::<Desk>().slot(&instance).is_some() {
+            self.choose(Some(instance), cx);
         }
-        match desk::moved_to(name, screen, cx) {
-            Some(moved) => {
-                self.problem = None;
-                desk::edit(cx, |config| {
-                    let mut slots = config.widgets.iter_mut();
-                    if let Some(slot) = slots.find(|slot| slot.instance == moved.instance) {
-                        *slot = moved;
-                    }
-                });
-            }
-            None => self.problem = Some(format!("{screen} has no room for it").into()),
-        }
-        cx.notify();
     }
 
-    fn remove(&mut self, cx: &mut Context<Self>) {
-        let Some(Page::Placed(name)) = self.page.clone() else {
-            return;
-        };
-        if cx.global::<Desk>().arranging.is_none() {
-            desk::edit(cx, |config| {
-                config.widgets.retain(|slot| slot.instance != name);
-            });
-        }
-        self.check_page(cx);
-    }
-
-    fn uninstall(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.slot().map(|slot| slot.id.clone()) else {
-            return;
-        };
-        if cx.global::<Desk>().arranging.is_some() {
+    fn uninstall(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.may_edit(cx) {
             return;
         }
-        self.uninstalling = false;
-        if let Err(error) = packages::uninstall(&id) {
-            self.problem = Some(format!("It couldn't be uninstalled: {error:#}").into());
-            cx.notify();
-            return;
+        let name = self.name_of(id);
+        if let Err(error) = packages::uninstall(id) {
+            return self.say(format!("It couldn't be uninstalled: {error:#}"), cx);
         }
-        if cx
-            .global::<Desk>()
-            .config
-            .widgets
-            .iter()
-            .any(|slot| slot.id == id)
-        {
+        let mut widgets = cx.global::<Desk>().config.widgets.iter();
+        if widgets.any(|slot| slot.id == id) {
             desk::edit(cx, |config| config.widgets.retain(|slot| slot.id != id));
         }
-        self.draft = None;
+        // Undoing older steps could bring back what isn't there any more.
+        self.past.clear();
+        self.info.retain(|info| !info.is_widget(id));
+        self.leaving = None;
+        self.turn_page();
         self.reload(cx);
+        self.say(format!("{name} is uninstalled"), cx);
     }
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
         if key.modifiers.control && key.key == "f" {
-            self.filter.read(cx).focus_handle(cx).focus(window, cx);
+            if matches!(self.tab, Tab::Installed | Tab::Discover) && self.info.is_empty() {
+                self.filter.read(cx).focus_handle(cx).focus(window, cx);
+            }
             return;
         }
         if key.modifiers.control && key.key == "w" {
@@ -575,90 +597,187 @@ impl Shell {
         if !self.focus.is_focused(window) {
             return;
         }
-        if key.modifiers.control && key.key == "z" && self.tab == Tab::Develop {
-            if let Some(editor) = &self.editor {
-                editor.update(cx, |editor, cx| match key.modifiers.shift {
+        if key.modifiers.control && key.key == "z" {
+            match &self.editor {
+                Some(editor) => editor.update(cx, |editor, cx| match key.modifiers.shift {
                     true => editor.redo(cx),
                     false => editor.undo(cx),
-                });
+                }),
+                None => self.undo(cx),
             }
             return;
         }
-        let step = match key.key.as_str() {
-            "down" => 1,
-            "up" => -1,
-            "escape" => {
-                if self.tab == Tab::Discover || self.discover.is_asking() {
-                    self.leave_listing();
-                }
-                self.uninstalling = false;
-                cx.notify();
-                return;
-            }
-            _ => return,
-        };
-        if !self.tab.has_widgets() {
-            return;
-        }
-        let pages = self.pages(cx);
-        let at = pages
-            .iter()
-            .position(|page| Some(page) == self.page.as_ref());
-        let next = at.unwrap_or(0) as isize + step;
-        if let Some(page) = usize::try_from(next).ok().and_then(|next| pages.get(next)) {
-            self.turn_to(page.clone(), cx);
+        match key.key.as_str() {
+            "escape" => self.escape(cx),
+            "left" if self.chosen.is_some() => self.step(-1, cx),
+            "right" if self.chosen.is_some() => self.step(1, cx),
+            _ => {}
         }
     }
+
+    fn escape(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        if self.close_question() {
+            return;
+        }
+        if !self.info.is_empty() {
+            self.close_info(cx);
+        } else if self.large {
+            self.large = false;
+        } else if self.chosen.is_some() {
+            self.choose(None, cx);
+        } else if self.icons.is_some() || self.editor.is_some() || self.develop.is_open() {
+            self.back(cx);
+        }
+    }
+
+    /// From a tool to the styles, or from the icons to the project.
+    fn back(&mut self, cx: &mut Context<Self>) {
+        if self.icons.take().is_none() {
+            self.close_editor(cx);
+        }
+        self.turn_page();
+        cx.notify();
+    }
+}
+
+fn short(path: &Path) -> String {
+    let home = std::env::var_os("HOME").unwrap_or_default();
+    match path.strip_prefix(&home) {
+        Ok(path) => format!("~/{}", path.display()),
+        Err(_) => path.display().to_string(),
+    }
+}
+
+fn reason(error: &anyhow::Error) -> SharedString {
+    let text = format!("{error:#}");
+    let mut letters = text.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect::<String>().into()
+}
+
+/// Cut to that size. GPUI keeps the shape of a picture unless it is told another.
+fn filling(picture: Arc<RenderImage>, (width, height): (f32, f32), radius: f32) -> gpui::Img {
+    img(picture)
+        .w(px(width))
+        .h(px(height))
+        .aspect_ratio(width / height)
+        .rounded(px(radius))
+        .object_fit(ObjectFit::Cover)
+}
+
+/// Lies on top of a picture, so clicks don't reach the widgets in it.
+fn shield(id: impl Into<gpui::ElementId>) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .absolute()
+        .inset_0()
+        .block_mouse_except_scroll()
+        .cursor_pointer()
 }
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = Colors::of(window);
+        self.colors = Colors::of(window);
+        let colors = self.colors;
+        let config = &cx.global::<Desk>().config;
+        self.motion.fades = config.motion != config::Motion::Off;
+        self.motion.travels = config.motion == config::Motion::Full;
         self.fill_fields(window, cx);
-        let (chosen, pointed) = match &self.page {
-            Some(Page::Placed(name)) if self.tab == Tab::Desktop && window.is_window_active() => {
-                (Some(name.as_str()), self.pointed.as_deref())
-            }
-            _ => (None, None),
-        };
-        mark(chosen, pointed, cx);
-        self.check_quietly(cx);
-        if self.tab.has_widgets() {
-            self.previews.begin();
+        if self.tab == Tab::Desktop && window.is_window_active() {
+            mark(self.chosen.as_deref(), self.map.pointed(), cx);
+        } else {
+            mark(None, None, cx);
         }
-        let main = div().flex_1().min_h_0().flex();
-        let main = match self.tab {
-            Tab::Desktop | Tab::Installed => main
-                .child(self.list(colors, cx))
-                .child(self.details(colors, window, cx)),
-            Tab::Discover => main.child(self.storefront(colors, window, cx)),
-            Tab::Develop => main.child(match self.icons.take() {
-                Some(icons) => {
-                    let gallery = self.gallery(&icons, colors, window, cx);
-                    self.icons = Some(icons);
-                    gallery
-                }
-                None => match &self.editor {
-                    Some(editor) => editor.clone().into_any_element(),
-                    None => self.workbench(colors, cx),
-                },
+        let (wide, tall) = frame::room(window);
+        let radius = frame::radius(window);
+        let room = (wide - nav::SIDE, tall - nav::HEADER);
+        self.corner = frame::corner(window) + point(px(nav::SIDE), px(nav::HEADER));
+
+        self.previews.begin();
+        self.mirrors.begin();
+        self.covers.borrow_mut().clear();
+        let shown = self.info.last().cloned();
+        let view = match shown.is_none() || self.motion.now("under") > 0.01 {
+            true => Some(match self.tab {
+                Tab::Desktop => self.desktop(room, window, cx),
+                Tab::Installed => self.installed(room, cx),
+                Tab::Discover => self.storefront(room, cx),
+                Tab::Styles => self.styles(room, window, cx),
+                Tab::Settings => self.options(cx),
             }),
+            false => None,
         };
-        if self.tab.has_widgets() && self.previews.end(cx) {
+        let page = self.motion.fade("page", 1.);
+        let (title, tools, body) = match (view, shown) {
+            (view, Some(info)) => {
+                let share = self.motion.fade("under", 0.);
+                let old = view.map(|view| {
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .opacity(share)
+                        .child(view.body)
+                        .into_any_element()
+                });
+                let title = self.info_title(cx);
+                let new = self.info_page(&info, room, false, cx);
+                let body = div().size_full().children(old).child(new);
+                (title, Vec::new(), body)
+            }
+            (Some(view), None) => {
+                let share = self.motion.fade("under", 1.);
+                let body = div()
+                    .size_full()
+                    .child(div().absolute().inset_0().opacity(share).child(view.body))
+                    .children(self.farewell(room, cx));
+                (view.title, view.tools, body)
+            }
+            (None, None) => unreachable!("a tab always has a page"),
+        };
+        if self.previews.end(cx) {
             window.request_animation_frame();
         }
+        self.mirrors.end(self.tab == Tab::Desktop);
+        let toast = self.toast(cx);
+        let question = self.question(radius, cx);
         let content = div()
             .size_full()
             .flex()
-            .flex_col()
             .font_family(ui::FONT)
-            .text_size(px(15.))
-            .line_height(px(21.))
+            .text_size(px(14.))
+            .line_height(px(20.))
             .text_color(colors.ink)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
-            .child(self.header(colors, cx))
-            .child(main);
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|shell, _, window, cx| shell.focus.focus(window, cx)),
+            )
+            .child(self.sidebar(tall, radius, cx))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(self.header(title, tools))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_hidden()
+                            .opacity(page)
+                            .child(body),
+                    )
+                    .children(toast),
+            )
+            .children(question);
+        if self.motion.take_moving() || self.mirrors.moves() {
+            window.request_animation_frame();
+        }
         frame::frame(content, colors, window)
     }
 }

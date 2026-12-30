@@ -1,6 +1,6 @@
 use super::*;
 use crate::ui::assets;
-use gpui::{AnyElement, ClipboardItem, FontWeight, svg, uniform_list};
+use gpui::{ClipboardItem, FontWeight, svg, uniform_list};
 use trilith_icons::Weight;
 
 const CELL: (f32, f32) = (112., 98.);
@@ -55,13 +55,8 @@ impl Shell {
         cx.notify();
     }
 
-    pub(super) fn gallery(
-        &self,
-        icons: &Icons,
-        colors: Colors,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn gallery(&self, icons: &Icons, room: f32, cx: &mut Context<Self>) -> nav::View {
+        let colors = self.colors;
         let found = Rc::new(find(icons.search.read(cx).text()));
         let count: SharedString = match found.len() {
             1 => "1 icon".into(),
@@ -71,7 +66,7 @@ impl Shell {
             let on = weight == icons.weight;
             let mut name = weight.name().to_owned();
             name[..1].make_ascii_uppercase();
-            self.button(
+            ui::button(
                 weight.name(),
                 name,
                 if on {
@@ -88,7 +83,7 @@ impl Shell {
                 cx.notify();
             }))
         });
-        let room = f32::from(window.viewport_size().width) - 32. - 2. * 20.;
+        let room = room - 2. * 20.;
         let columns = ((room / CELL.0) as usize).max(1);
         let (weight, copied) = (icons.weight, icons.copied);
         let this = cx.weak_entity();
@@ -108,7 +103,7 @@ impl Shell {
                         .justify_center()
                         .gap(px(10.))
                         .px(px(6.))
-                        .rounded(px(12.))
+                        .rounded(px(round::PANEL))
                         .hover(|style| style.bg(colors.hover))
                         .on_click(move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(constant(name)));
@@ -143,9 +138,8 @@ impl Shell {
             })
             .collect()
         });
-        div()
-            .flex_1()
-            .min_w_0()
+        let body = div()
+            .size_full()
             .flex()
             .flex_col()
             .child(
@@ -158,21 +152,8 @@ impl Shell {
                     .pb(px(12.))
                     .child(
                         div()
-                            .w(px(300.))
-                            .h(px(34.))
-                            .flex()
-                            .items_center()
-                            .gap(px(9.))
-                            .px(px(11.))
-                            .rounded(px(9.))
-                            .bg(colors.hover)
-                            .child(ui::icon("magnifying-glass", 15., colors.quiet))
-                            .child(icons.search.clone()),
-                    )
-                    .child(
-                        div()
                             .flex_1()
-                            .ml(px(10.))
+                            .ml(px(4.))
                             .text_color(colors.quiet)
                             .child(count),
                     )
@@ -194,7 +175,12 @@ impl Shell {
                             .into(),
                     }),
             )
-            .into_any_element()
+            .into_any_element();
+        nav::View {
+            title: self.back_title("Icons", cx),
+            tools: vec![self.search_box(&icons.search)],
+            body,
+        }
     }
 }
 

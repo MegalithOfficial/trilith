@@ -2,7 +2,7 @@
   <title>Trilith</title>
   <defs>
     <clipPath id="tile">
-      <rect x="14" y="14" width="100" height="100" rx="9"/>
+      <rect x="14" y="14" width="100" height="100" rx="26"/>
     </clipPath>
   </defs>
   <g transform="rotate(-10 64 64)" clip-path="url(#tile)">

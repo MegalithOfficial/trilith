@@ -11,7 +11,7 @@ pub mod x11;
 use crate::{
     app,
     arrange::{self, Arranging},
-    config::{self, Config, Slot},
+    config::{self, Config, Motion, Slot},
     desk::layout::{Area, Spot, margin},
     desk::screens::Screen,
     desk::wallpaper::{Palette, Wallpaper},
@@ -23,7 +23,7 @@ use crate::{
     tile::scene::Files,
     tile::style::{Style, Surroundings, add_all_fonts},
     tile::{Tile, icons::Icons},
-    ui::input,
+    ui::{self, input},
 };
 use anyhow::{Context as _, Result};
 use async_channel::Receiver;
@@ -305,6 +305,7 @@ fn add(index: usize, slot: &Slot, cx: &mut App) -> Result<()> {
     let folder = widget_folder(&slot.id);
     let tile = cx.new(|cx| {
         let mut tile = Tile::new(widget, size, style, around, files, cx);
+        tile.scale = config::scale();
         tile.instance = Some(instance.clone());
         tile.icons = Icons::of(&folder);
         tile
@@ -322,13 +323,11 @@ fn add(index: usize, slot: &Slot, cx: &mut App) -> Result<()> {
 
 /// How far a window reaches past its widget to fit the shadow: never into the
 /// next widget.
-const ROOM: f32 = config::GAP;
-
 fn shade_room(slot: &Slot, style: &Style) -> f32 {
     let look = &style.tile;
     let casts = look.shadow.is_some() && !look.blur && slot.design.is_none();
     if casts && x11::get().is_none() {
-        ROOM
+        layout::gap()
     } else {
         0.
     }
@@ -336,7 +335,7 @@ fn shade_room(slot: &Slot, style: &Style) -> f32 {
 
 fn with_room(size_: Size, room: f32) -> gpui::Size<Pixels> {
     let length = |length: f32| px(length + 2. * room);
-    size(length(config::width(size_)), length(config::height(size_)))
+    size(length(layout::width(size_)), length(layout::height(size_)))
 }
 
 /// Clicks on the shadow go to the desktop.
@@ -368,7 +367,7 @@ pub fn open_window(slot: &Slot, cx: &mut App) {
         let area = area.shifted(screen.origin());
         let bounds = Bounds::new(
             point(px(area.left), px(area.top)),
-            size(px(config::width(size_)), px(config::height(size_))),
+            size(px(layout::width(size_)), px(layout::height(size_))),
         );
         (x11, bounds)
     });
@@ -491,9 +490,11 @@ fn change(before: &Slot, slot: &Slot, restyle: bool, cx: &mut App) -> Result<()>
         tile.around.dark = dark;
         if let Some(style) = style {
             tile.style = style;
+            tile.dressed += 1;
         }
         if let Some((design, files)) = design {
             tile.widget.design(design);
+            tile.dressed += 1;
             tile.stage.update(cx, |stage, _| {
                 stage.set_files(files);
                 stage.replay();
@@ -525,8 +526,27 @@ fn change(before: &Slot, slot: &Slot, restyle: bool, cx: &mut App) -> Result<()>
     Ok(())
 }
 
+fn take_effect(config: &Config, cx: &mut App) {
+    config.take_effect();
+    cx.set_reduce_motion(config.motion != Motion::Full);
+}
+
+fn rescale(cx: &mut App) {
+    for slot in cx.global::<Desk>().config.widgets.clone() {
+        let open = cx.global::<Desk>().open.get(&slot.instance);
+        if let Some(tile) = open.map(|open| open.tile.clone()) {
+            tile.update(cx, |tile, cx| {
+                tile.scale = config::scale();
+                cx.notify();
+            });
+            open_window(&slot, cx);
+        }
+    }
+}
+
 pub fn apply(config: Config, cx: &mut App) {
     let before = std::mem::replace(&mut cx.global_mut::<Desk>().config, config.clone());
+    take_effect(&config, cx);
     let same = |slot: &Slot, other: &Slot| slot.instance == other.instance && slot.id == other.id;
     for slot in &before.widgets {
         if !config.widgets.iter().any(|other| same(slot, other))
@@ -556,6 +576,9 @@ pub fn apply(config: Config, cx: &mut App) {
         if let Err(error) = done {
             eprintln!("trilith: couldn't show {}: {error:#}", slot.instance);
         }
+    }
+    if config.scale != before.scale {
+        rescale(cx);
     }
     rest(cx);
 }
@@ -620,26 +643,32 @@ fn free_spot(desk: &Desk, slot: &Slot, except: &str, screen: &Screen) -> Option<
     let size = size_of(slot, packages::widget(&slot.id).as_ref());
     let (others, all) = (desk.others(except, screen), screen.size());
     let fits = |spot: &Spot| Area::new(*spot, size, all).fits(&others, all);
-    let cells = |length: f32| 0..(length / config::PITCH) as i32;
+    let cells = |length: f32| 0..(length / layout::pitch()) as i32;
     let mut free = cells(all.0).flat_map(|x| cells(all.1).map(move |y| (x, y)));
     Some((slot.x, slot.y))
         .filter(fits)
         .or_else(|| free.find(fits))
 }
 
-pub fn add_near(mut slot: Slot, cx: &mut App) {
-    let desk = cx.global::<Desk>();
+/// Puts it at the first free place, on its own screen if there is one.
+pub fn placed_near(mut slot: Slot, desk: &Desk) -> Option<Slot> {
     let first = desk.screen_of(&slot).into_iter();
     let place = first
         .chain(&desk.screens)
         .find_map(|screen| Some((screen, free_spot(desk, &slot, "", screen)?)));
-    let Some((screen, spot)) = place else {
-        return;
-    };
+    let (screen, spot) = place?;
     desk.put(&mut slot, screen, spot);
     if slot.instance.is_empty() || desk.slot(&slot.instance).is_some() {
         slot.instance = arrange::new_name(&slot.id, desk);
     }
+    Some(slot)
+}
+
+pub fn add_near(slot: Slot, cx: &mut App) {
+    let desk = cx.global::<Desk>();
+    let Some(slot) = placed_near(slot, desk) else {
+        return;
+    };
     let before = desk.config.clone();
     let mut config = before.clone();
     config.widgets.push(slot);
@@ -687,6 +716,7 @@ pub fn restyle(id: &str, style: &Style, cx: &mut App) {
     for tile in tiles {
         tile.update(cx, |tile, cx| {
             tile.style = style.clone();
+            tile.dressed += 1;
             cx.notify();
         });
     }
@@ -857,6 +887,7 @@ fn answer(instance: Arc<str>, event: Event, cx: &mut App) {
         Event::Log(level, text) => eprintln!("{instance}: {level:?}: {text}"),
         Event::Open(url) => cx.open_url(&url),
         Event::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+        Event::Notify { .. } if !cx.global::<Desk>().config.notifications => {}
         Event::Notify { title, body } => cx.show_system_notification(SystemNotification {
             tag: instance.to_string().into(),
             title: title.into(),
@@ -896,7 +927,9 @@ pub fn start(cx: &mut App) -> Result<()> {
     let config = Config::load().context("couldn't read the settings")?;
     let (runtime, mut events) = Runtime::new(&config::state(), web::secrets())?;
     let widgets = config.widgets.clone();
+    take_effect(&config, cx);
     add_all_fonts(cx);
+    ui::add_fonts(cx);
     let programs: BTreeSet<_> = widgets
         .iter()
         .map(|slot| (&slot.id, &slot.design))
