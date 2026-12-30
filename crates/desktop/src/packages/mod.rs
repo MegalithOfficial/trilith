@@ -20,7 +20,22 @@ pub struct Entry {
     pub name: String,
 }
 
-/// The user's folders go first and replace built-in ones of the same name.
+/// Which of two packages with the same id to use. The user's goes first, unless
+/// they have built it before this version of Trilith, which may not run it.
+fn choose(own: PathBuf, shared: PathBuf) -> PathBuf {
+    let built = |folder: &Path| {
+        let programs = ["widget.wasm", "design.wasm"].map(|name| folder.join(name));
+        programs
+            .iter()
+            .find_map(|program| program.metadata().ok()?.modified().ok())
+    };
+    if bundle::origin(&own).is_none() && built(&own) < built(&shared) {
+        shared
+    } else {
+        own
+    }
+}
+
 pub fn folders(place: &Path) -> Vec<PathBuf> {
     let mut folders: Vec<PathBuf> = Vec::new();
     for root in [Some(data()), shared()].into_iter().flatten() {
@@ -28,9 +43,15 @@ pub fn folders(place: &Path) -> Vec<PathBuf> {
         for path in entries.flatten().map(|entry| entry.path()) {
             let name = path.file_name().unwrap_or_default();
             // `Bundle::install` unpacks into a folder that starts with a dot.
-            let done = path.is_dir() && !name.as_encoded_bytes().starts_with(b".");
-            if done && folders.iter().all(|other| other.file_name() != Some(name)) {
-                folders.push(path);
+            if !path.is_dir() || name.as_encoded_bytes().starts_with(b".") {
+                continue;
+            }
+            match folders
+                .iter_mut()
+                .find(|other| other.file_name() == Some(name))
+            {
+                Some(own) => *own = choose(std::mem::take(own), path),
+                None => folders.push(path),
             }
         }
     }
@@ -120,5 +141,35 @@ fn delete(folder: &Path) -> anyhow::Result<()> {
     match std::fs::remove_dir_all(folder) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs::{self, File},
+        time::{Duration, SystemTime},
+    };
+
+    #[test]
+    fn older_builds_give_way_to_newer_ones() {
+        let folder = tempfile::tempdir().unwrap();
+        let build = |name: &str, hour: u64| {
+            let place = folder.path().join(name);
+            fs::create_dir_all(&place).unwrap();
+            let program = File::create(place.join("widget.wasm")).unwrap();
+            let time = SystemTime::UNIX_EPOCH + Duration::from_secs(hour * 3600);
+            program.set_modified(time).unwrap();
+            place
+        };
+        let (old, shared, new) = (build("old", 1), build("shared", 2), build("new", 3));
+        assert_eq!(choose(old.clone(), shared.clone()), shared);
+        assert_eq!(choose(new.clone(), shared.clone()), new);
+
+        let origin = "repository = \"someone/widget\"\nversion = \"1.0\"\n";
+        fs::write(old.join("origin.toml"), origin).unwrap();
+        assert!(bundle::origin(&old).is_some());
+        assert_eq!(choose(old.clone(), shared), old);
     }
 }

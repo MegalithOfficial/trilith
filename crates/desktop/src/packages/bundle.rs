@@ -1,3 +1,4 @@
+use super::choose;
 use crate::{
     config::{data, shared},
     tile::style,
@@ -225,13 +226,12 @@ pub fn place(kind: Kind, id: &str, widget: Option<&str>) -> PathBuf {
 
 pub fn find(kind: Kind, id: &str, widget: Option<&str>) -> PathBuf {
     let own = place(kind, id, widget);
-    if own.exists() {
-        return own;
+    let shared = shared().map(|shared| shared.join(path(kind, id, widget)));
+    match shared.filter(|place| place.exists()) {
+        Some(shared) if own.exists() => choose(own, shared),
+        Some(shared) => shared,
+        None => own,
     }
-    shared()
-        .map(|shared| shared.join(path(kind, id, widget)))
-        .filter(|place| place.exists())
-        .unwrap_or(own)
 }
 
 fn path(kind: Kind, id: &str, widget: Option<&str>) -> PathBuf {
