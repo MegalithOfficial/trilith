@@ -12,7 +12,14 @@ struct Song {
     sync: String,
     lines: Vec<Line>,
     now: Option<usize>,
-    sung: usize,
+    sung: Sung,
+}
+
+#[derive(Deserialize)]
+struct Sung {
+    until: usize,
+    word: usize,
+    milliseconds: u32,
 }
 
 #[derive(Deserialize)]
@@ -203,17 +210,21 @@ fn draw(song: Option<Song>, place: &Place) -> Scene {
         } else {
             0.35
         };
-        let sung = if now && timed {
-            song.sung
+        let (until, word) = if now && timed {
+            (song.sung.until, song.sung.word)
         } else {
-            line.text.len()
+            (line.text.len(), line.text.len())
         };
         let rows = rows(&line.text, (w - 2. * edge) / size);
         let below = rows.len() as f32 * leading + gap;
         let rows = rows.into_iter().enumerate().map(|(row, (start, end))| {
             words(&line.text[start..end], size, 700.)
                 .fill(colors.ink)
-                .faint_from(sung.clamp(start, end) - start)
+                .light_up(
+                    until.clamp(start, end) - start,
+                    word.clamp(start, end) - start,
+                    song.sung.milliseconds,
+                )
                 .shrink(w - 2. * edge)
                 .name(format!("{name} {index} {row}"))
                 .at(0., size + row as f32 * leading)
