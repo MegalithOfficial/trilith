@@ -4,8 +4,6 @@ use serde::{Deserialize, Serialize};
 const SAME_LENGTH: f32 = 2.5;
 /// Seconds without singing that are worth a line of their own.
 const LONG_BREAK: f32 = 6.;
-/// Longer than anybody holds a word, in seconds.
-const LONGEST_WORD: f32 = 6.;
 const BREAK: &str = "♪";
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize)]
@@ -214,43 +212,14 @@ impl Lyrics {
     }
 }
 
-/// Short enough for a word to light up as a whole, but not suddenly.
-const LIGHTING: u32 = 120;
-
-/// How far a line has been sung, in bytes.
-#[derive(Clone, Copy, Default, PartialEq, Debug, Serialize)]
-pub struct Sung {
-    pub until: usize,
-    /// Where the word that is being sung ends, and how long it lights up.
-    pub word: usize,
-    pub milliseconds: u32,
-}
-
 impl Line {
-    pub fn sung(&self, time: f32) -> Sung {
-        let whole = |until| Sung {
-            until,
-            word: until,
-            milliseconds: 0,
-        };
+    /// How far it has been sung, in bytes. The word that is being sung counts.
+    pub fn sung(&self, time: f32) -> usize {
         if self.words.is_empty() {
-            return whole(self.text.len());
+            return self.text.len();
         }
-        let next = self.words.partition_point(|(start, _)| *start <= time);
-        let Some(now) = next.checked_sub(1) else {
-            return whole(0);
-        };
-        let (start, word) = self.words[now];
-        let end = self.words.get(next).map_or(self.end, |(start, _)| *start);
-        let length = (end - start).clamp(0.05, LONGEST_WORD);
-        if time > start + length {
-            return whole(word);
-        }
-        Sung {
-            until: now.checked_sub(1).map_or(0, |last| self.words[last].1),
-            word,
-            milliseconds: LIGHTING,
-        }
+        let begun = self.words.partition_point(|(start, _)| *start <= time);
+        begun.checked_sub(1).map_or(0, |last| self.words[last].1)
     }
 }
 
@@ -309,11 +278,8 @@ lines:
         assert_eq!(lyrics.lines[0].text, BREAK);
         assert_eq!(lyrics.line_at(27.2), Some(1));
         let line = &lyrics.lines[1];
-        let sung = line.sung(27.2);
-        assert_eq!((sung.until, &line.text[..sung.word]), (0, "I've "));
-        let sung = line.sung(27.6);
-        assert_eq!((sung.until, sung.word), (5, line.text.len()));
-        assert_eq!(line.sung(28.1).until, line.text.len());
+        assert_eq!(&line.text[..line.sung(27.2)], "I've ");
+        assert_eq!(line.sung(27.6), line.text.len());
         assert_eq!(lyrics.next_after(27.2), Some(27.5));
         assert_eq!(lyrics.next_after(60.), None);
     }

@@ -1,6 +1,6 @@
 mod lyrics;
 
-use lyrics::{Entry, Found, Line, Lyrics, Sung, Sync, choose, shorter};
+use lyrics::{Entry, Found, Line, Lyrics, Sync, choose, shorter};
 use std::time::Instant;
 use trilith::prelude::*;
 
@@ -72,7 +72,7 @@ struct Facts<'a, 'b> {
     lines: &'b [Line],
     now: Option<usize>,
     /// How much of that line has been sung.
-    sung: Sung,
+    sung: usize,
 }
 
 async fn search(song: &Song, title: &str) -> Result<Vec<Entry>> {
@@ -148,14 +148,6 @@ impl Singer {
         }
     }
 
-    fn sung(&self, line: &Line) -> Sung {
-        let mut sung = line.sung(self.time());
-        if !self.playing {
-            sung.until = sung.word;
-        }
-        sung
-    }
-
     fn note(&self) -> String {
         match &self.words {
             Words::Looking => "Looking for the lyrics".into(),
@@ -187,15 +179,11 @@ impl Singer {
             }
             left -= needs;
             let sung = if now == Some(index) {
-                self.sung(line)
+                line.sung(self.time())
             } else {
-                Sung::default()
+                0
             };
-            parts.push(
-                text(&line.text)
-                    .light_up(sung.until, sung.word, sung.milliseconds)
-                    .into_part(),
-            );
+            parts.push(text(&line.text).faint_from(sung).into_part());
         }
         let lines = column(parts);
         if size.is_tall() { lines } else { lines.tight() }
@@ -308,7 +296,7 @@ impl Widget for Singer {
             sync,
             lines,
             now,
-            sung: now.map_or_else(Sung::default, |now| self.sung(&lines[now])),
+            sung: now.map_or(0, |now| lines[now].sung(self.time())),
         })
     }
 
