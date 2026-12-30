@@ -2,6 +2,7 @@ mod charts;
 mod items;
 mod shapes;
 mod text;
+mod turn;
 
 use crate::tile::{
     glow::{Glow, count},
@@ -22,6 +23,8 @@ use trilith_runtime::view::{
     Paint, Part, Role, Sky, Tab, Text, Tone,
 };
 use trilith_runtime::{Node, Tree};
+use turn::Passing;
+pub use turn::Turn;
 
 pub type Press = Rc<dyn Fn(Message, &mut Window, &mut App)>;
 
@@ -41,6 +44,8 @@ pub struct Draw<'a> {
     pub grows: bool,
     pub moves: bool,
     pub beside: f32,
+    pub turn: Option<Turn<'a>>,
+    pub passing: Option<Passing>,
 }
 
 const ON_ACCENT_MIN: f32 = 0.6;
@@ -262,7 +267,7 @@ impl Draw<'_> {
                 }
             }
         }
-        let content = self.node(&tree.root, window);
+        let content = self.node(&tree.root, self.turn.map(|turn| turn.before), window);
         let mut inside = div()
             .relative()
             .size_full()
@@ -288,18 +293,30 @@ impl Draw<'_> {
         self.pressable(div().size_full().child(tile), tree.tile.press)
     }
 
-    fn node(&mut self, node: &Node, window: &mut Window) -> AnyElement {
-        let content = self.part(node, window);
+    /// `before` is what was in its place until the last press.
+    fn node(&mut self, node: &Node, before: Option<&Node>, window: &mut Window) -> AnyElement {
+        if let (Some(before), Some(turn)) = (before, self.turn)
+            && !turn::alike(before, node)
+        {
+            return self.swap(before, node, turn, window);
+        }
+        let content = self.part(node, before, window);
         let mut outer = div().flex().flex_col().min_w_0();
         if node.grow {
             outer = outer.flex_1().min_h_0();
         } else if matches!(node.part, Part::Image(_)) {
             outer = outer.h_full().flex_none().aspect_square();
         }
+        if let Some(passing) = self.passing
+            && node.children.is_empty()
+            && !matches!(node.part, Part::Field(_))
+        {
+            outer = outer.opacity(passing.opacity);
+        }
         self.pressable(outer.child(content), node.press)
     }
 
-    fn part(&mut self, node: &Node, window: &mut Window) -> AnyElement {
+    fn part(&mut self, node: &Node, before: Option<&Node>, window: &mut Window) -> AnyElement {
         let gap = |tight| {
             px(if tight {
                 self.style.tile.tight
@@ -323,10 +340,10 @@ impl Draw<'_> {
                 if group.spread {
                     row = row.justify_between();
                 }
-                let before = self.beside;
+                let beside = self.beside;
                 self.beside = self.widths_beside_hero(node, gap(group.tight).into(), window);
-                let children = self.children(node, window);
-                self.beside = before;
+                let children = self.children(node, before, window);
+                self.beside = beside;
                 row.children(children).into_any_element()
             }
             Part::Column(group) => {
@@ -346,12 +363,12 @@ impl Draw<'_> {
                     column = column.justify_between();
                 }
                 column
-                    .children(self.children(node, window))
+                    .children(self.children(node, before, window))
                     .into_any_element()
             }
             Part::Stack(_) => {
                 let mut stack = div().relative().flex_1().w_full();
-                for (index, child) in self.children(node, window).into_iter().enumerate() {
+                for (index, child) in self.children(node, before, window).into_iter().enumerate() {
                     stack = if index == 0 {
                         stack.child(child)
                     } else {
@@ -365,7 +382,7 @@ impl Draw<'_> {
                 .grid_cols(grid.columns.into())
                 .gap(gap(false))
                 .w_full()
-                .children(self.children(node, window))
+                .children(self.children(node, before, window))
                 .into_any_element(),
             Part::Spacer => div().into_any_element(),
             Part::Text(text) => self.text(text, window),
@@ -381,19 +398,7 @@ impl Draw<'_> {
             }
             Part::Image(image) => self.image(image.picture),
             Part::Button(button) => self.button(button),
-            Part::Field(_) => {
-                let height = self.style.item.height.max(32. * self.scale);
-                div()
-                    .h(px(height))
-                    .px(self.px(12.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(self.style.item.radius))
-                    .bg(self.well())
-                    .text_size(px(self.style.text(Role::Body).size))
-                    .children(self.field.take())
-                    .into_any_element()
-            }
+            Part::Field(_) => self.text_field(),
             Part::Level(amount) => {
                 let fill = self.fill(amount.tone);
                 let width = (self.width - self.style.tile.padding * 2.).min(276. * self.scale);
@@ -414,8 +419,8 @@ impl Draw<'_> {
                 self.captioned(ring, amount)
             }
             Part::Chart(chart) => self.chart(chart),
-            Part::Items(items) => self.items(items),
-            Part::Tabs(tabs) => self.tabs(tabs),
+            Part::Items(items) => self.items(items, window),
+            Part::Tabs(tabs) => self.tabs(tabs, window),
             Part::Month(month) => self.month(month),
             Part::Heat(weeks) => self.heat(weeks),
             Part::Sky((sky, night)) => {
@@ -429,10 +434,18 @@ impl Draw<'_> {
         }
     }
 
-    fn children(&mut self, node: &Node, window: &mut Window) -> Vec<AnyElement> {
-        node.children
-            .iter()
-            .map(|child| self.node(child, window))
+    fn children(
+        &mut self,
+        node: &Node,
+        before: Option<&Node>,
+        window: &mut Window,
+    ) -> Vec<AnyElement> {
+        let children = node.children.iter().enumerate();
+        children
+            .map(|(index, child)| {
+                let before = before.and_then(|before| before.children.get(index));
+                self.node(child, before, window)
+            })
             .collect()
     }
 

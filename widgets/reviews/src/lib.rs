@@ -8,6 +8,7 @@ enum Msg {
     Show(Tab),
     Open(String),
     OpenAll,
+    Find,
     Search(String),
 }
 
@@ -16,20 +17,23 @@ enum Tab {
     All,
     Asked,
     Updated,
+    Draft,
 }
 
 impl Tab {
     fn has(self, pull: &Pull) -> bool {
         match self {
             Self::All => true,
-            Self::Asked => pull.why != Why::Updated,
-            Self::Updated => pull.why == Why::Updated,
+            Self::Asked => !pull.draft && pull.why != Why::Updated,
+            Self::Updated => !pull.draft && pull.why == Why::Updated,
+            Self::Draft => pull.draft,
         }
     }
 }
 
 struct Reviews {
     tab: Tab,
+    searching: bool,
     search: String,
 }
 
@@ -58,14 +62,18 @@ fn thousands(number: u64) -> String {
     }
 }
 
-fn line(pull: &Pull, wide: bool) -> Item<Msg> {
-    let state = match pull.why {
-        _ if pull.draft => "Draft".to_owned(),
-        Why::Asked => "Review".to_owned(),
-        Why::AskedAgain => "Again".to_owned(),
-        Why::Updated if pull.new_commits > 0 => format!("{} new", pull.new_commits),
-        Why::Updated => "Updated".to_owned(),
-    };
+/// Such as `5m` or `3d`.
+fn ago(seconds: i64) -> String {
+    match seconds / 60 {
+        ..1 => "now".into(),
+        minutes @ ..60 => format!("{minutes}m"),
+        minutes @ ..1440 => format!("{}h", minutes / 60),
+        minutes @ ..20160 => format!("{}d", minutes / 1440),
+        minutes => format!("{}w", minutes / 10080),
+    }
+}
+
+fn line(pull: &Pull, size: Size, tab: Tab, one_repository: bool, now: i64) -> Item<Msg> {
     let line = item(&pull.title)
         .mark(match pull.checks {
             Checks::None => Mark::None,
@@ -75,13 +83,29 @@ fn line(pull: &Pull, wide: bool) -> Item<Msg> {
         })
         .dim_if(pull.draft)
         .press(Msg::Open(pull.url.clone()));
-    if !wide {
+    if !size.is_wide() {
         return line.value(format!("#{}", pull.number));
     }
-    let (more, less) = (thousands(pull.additions), thousands(pull.deletions));
-    line.fact(format!("{} #{}", pull.repository, pull.number))
-        .fact(format!("+{more} −{less}"))
-        .value(state)
+    let note = match pull.why {
+        _ if pull.draft && tab == Tab::Draft => String::new(),
+        _ if pull.draft => "Draft".to_owned(),
+        Why::Asked => String::new(),
+        Why::AskedAgain => "Again".to_owned(),
+        Why::Updated if pull.new_commits == 1 => "1 commit".to_owned(),
+        Why::Updated if pull.new_commits > 1 => format!("{} commits", pull.new_commits),
+        Why::Updated => "Updated".to_owned(),
+    };
+    let mut line = line.fact(note);
+    if size.columns >= 8 {
+        let (more, less) = (thousands(pull.additions), thousands(pull.deletions));
+        line = line.fact(format!("+{more} −{less}"));
+    }
+    line.fact(if one_repository {
+        format!("#{}", pull.number)
+    } else {
+        format!("{} #{}", pull.repository, pull.number)
+    })
+    .value(ago(now - pull.updated))
 }
 
 impl Widget for Reviews {
@@ -91,6 +115,7 @@ impl Widget for Reviews {
     fn new(_: &Settings) -> Self {
         Self {
             tab: Tab::All,
+            searching: false,
             search: String::new(),
         }
     }
@@ -103,59 +128,62 @@ impl Widget for Reviews {
             .and(clock::minutes())
     }
 
-    fn view(&self, (pulls, _): &Self::Data, size: Size) -> View<Msg> {
+    fn view(&self, (pulls, now): &Self::Data, size: Size) -> View<Msg> {
         let count = |tab: Tab| pulls.iter().filter(|pull| tab.has(pull)).count();
         if size.is_small() {
             let note = format!("{} updated", count(Tab::Updated));
             return figure("Reviews", pulls.len(), "", note).press(Msg::OpenAll);
         }
-        let wide = size.is_wide();
-        let short = size.rows < 4;
-        let shown = pulls
-            .iter()
-            .filter(|pull| (!wide || self.tab.has(pull)) && (short || self.finds(pull)));
-        let nothing = if short || self.search.is_empty() {
-            "Nothing to review"
-        } else {
-            "Nothing found"
-        };
-        let lines = list(shown.map(|pull| line(pull, wide)), nothing);
-        let search = if self.search.is_empty() {
-            field("Search", Msg::Search).grow()
-        } else {
-            row![
-                text(&self.search).grow(),
-                button(Icon::X, "", Msg::Search(String::new())),
-            ]
-            .align(Align::Center)
-            .grow()
-        };
-        let corner = if wide {
+        let searching = self.searching && size.is_tall();
+        let tab = if searching { Tab::All } else { self.tab };
+        let shown = pulls.iter().filter(|pull| {
+            if searching {
+                self.finds(pull)
+            } else {
+                !size.is_wide() || tab.has(pull)
+            }
+        });
+        let one_repository = pulls
+            .windows(2)
+            .all(|pair| pair[0].repository == pair[1].repository);
+        let lines = list(
+            shown.map(|pull| line(pull, size, tab, one_repository, now.unix)),
+            if searching {
+                "Nothing found"
+            } else {
+                "Nothing to review"
+            },
+        )
+        .grow();
+        if searching {
+            let wanted = if self.search.is_empty() {
+                field("Title, repository or number", Msg::Search).grow()
+            } else {
+                text(&self.search).label().grow()
+            };
+            let close = button(Icon::X, "Stop searching", Msg::Search(String::new()));
+            return col![row![wanted, close].align(Align::Center), lines].into();
+        }
+
+        let title = text("Reviews").label().into_part();
+        let find = button(Icon::MAGNIFYING_GLASS, "Search", Msg::Find);
+        let top = if size.is_wide() {
             let named = [
                 ("All", Tab::All),
                 ("Review", Tab::Asked),
                 ("Updated", Tab::Updated),
+                ("Draft", Tab::Draft),
             ];
-            tabs(named.map(|(name, tab)| {
+            let tabs = tabs(named.map(|(name, tab)| {
                 trilith::tab(name, self.tab == tab, Msg::Show(tab)).count(count(tab))
-            }))
+            }));
+            row![title, find, spacer(), tabs]
+        } else if size.is_tall() {
+            row![title, find, spacer(), text(pulls.len()).quiet()]
         } else {
-            text(pulls.len()).quiet().into_part()
+            row![title, spacer(), text(pulls.len()).quiet()]
         };
-        let title = text("Reviews").label();
-        if wide {
-            return col![
-                row![title, search, corner].align(Align::Center),
-                lines.grow(),
-            ]
-            .into();
-        }
-        let top = row![title, spacer(), corner].align(Align::Center);
-        if short {
-            col![top, lines.grow()].into()
-        } else {
-            col![top, row![search], lines.grow()].into()
-        }
+        col![top.align(Align::Center), lines].into()
     }
 
     fn act(&mut self, message: Msg, _: &Self::Data, cx: &mut Cx<Msg>) {
@@ -163,7 +191,11 @@ impl Widget for Reviews {
             Msg::Show(tab) => self.tab = tab,
             Msg::Open(url) => cx.open(&url),
             Msg::OpenAll => cx.open("https://github.com/pulls/review-requested"),
-            Msg::Search(text) => self.search = text,
+            Msg::Find => self.searching = true,
+            Msg::Search(text) => {
+                self.searching = !text.is_empty();
+                self.search = text;
+            }
         }
     }
 

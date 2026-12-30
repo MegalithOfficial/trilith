@@ -16,13 +16,13 @@ use crate::{
 };
 use glow::Glow;
 use gpui::{
-    AnyElement, Context, Corners, Entity, MouseButton, Task, Window, WindowBackgroundAppearance,
-    div, prelude::*, px,
+    AnyElement, Context, Corners, Entity, MouseButton, Pixels, Point, Task, Window,
+    WindowBackgroundAppearance, div, prelude::*, px,
 };
 use icons::Icons;
-use std::{borrow::Cow, rc::Rc, sync::Arc};
+use std::{borrow::Cow, rc::Rc, sync::Arc, time::Instant};
 use trilith_runtime::{
-    State, Widget,
+    State, Tree, Widget,
     manifest::Size,
     view::{Part, Role, Tone},
 };
@@ -32,6 +32,14 @@ use trilith_runtime::{
 pub enum Mark {
     Chosen,
     Pointed,
+}
+
+/// Seconds.
+const TURN: f32 = 0.28;
+
+struct Turn {
+    before: Arc<Tree>,
+    since: Instant,
 }
 
 pub struct Tile {
@@ -44,6 +52,11 @@ pub struct Tile {
     pub around: Surroundings,
     pub scale: f32,
     field: Option<Entity<TextInput>>,
+    /// Where somebody pressed, until the widget shows something else.
+    pressed: Option<Point<Pixels>>,
+    turn: Option<Turn>,
+    /// The button that opened the text field.
+    opener: Option<Point<Pixels>>,
     pub stage: Entity<Stage>,
     pub icons: Icons,
     speed: f32,
@@ -77,6 +90,9 @@ impl Tile {
             around,
             scale: 1.,
             field: None,
+            pressed: None,
+            turn: None,
+            opener: None,
             stage: cx.new(|_| Stage::new(files)),
             icons: Icons::default(),
             speed: 1.,
@@ -146,6 +162,7 @@ impl Tile {
                 let now = state.borrow_and_update().clone();
                 let update = this.update(cx, |this: &mut Tile, cx| {
                     if this.state != now && now != State::Loading {
+                        this.turn_to(&now);
                         this.state = now;
                         if !this.rests {
                             cx.notify();
@@ -159,30 +176,62 @@ impl Tile {
         })
     }
 
+    /// Only after a press: what changes by itself does so without a transition.
+    fn turn_to(&mut self, now: &State) {
+        let (State::Showing(before), State::Showing(now)) = (&self.state, now) else {
+            return;
+        };
+        let Some(pressed) = self.pressed.take() else {
+            return;
+        };
+        if !has_field(before) && has_field(now) {
+            self.opener = Some(pressed);
+        }
+        self.turn = Some(Turn {
+            before: before.clone(),
+            since: Instant::now(),
+        });
+    }
+
     pub fn replace(&mut self, widget: Widget, cx: &mut Context<Self>) {
         self._watching = Self::watch(&widget, cx);
         self.widget = widget;
     }
 
-    /// Kept across redraws, or typing would lose focus.
+    /// Kept across redraws, or typing would lose focus. One that appears after a
+    /// press, like a search, is ready to type in.
     fn field(
         &mut self,
         tree: &trilith_runtime::Tree,
+        window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<TextInput>> {
         let wanted = tree.root.walk().find_map(|node| match &node.part {
             Part::Field(field) => Some(field.clone()),
             _ => None,
-        })?;
-        let field = self
-            .field
-            .get_or_insert_with(|| cx.new(TextInput::new))
-            .clone();
+        });
+        let Some(wanted) = wanted else {
+            self.field = None;
+            return None;
+        };
+        let field = match &self.field {
+            Some(field) => field.clone(),
+            None => {
+                let field = cx.new(TextInput::new);
+                if self.turn.is_some() {
+                    gpui::Focusable::focus_handle(&field, cx).focus(window, cx);
+                }
+                self.field.insert(field).clone()
+            }
+        };
         let this = cx.weak_entity();
         field.update(cx, |field, _| {
             field.placeholder = wanted.placeholder.into();
             field.on_submit = Some(Rc::new(move |text, cx| {
-                let _ = this.update(cx, |this, _| this.widget.act(wanted.submit, Some(text)));
+                let _ = this.update(cx, |this, _| {
+                    this.pressed = this.opener.or(Some(Point::default()));
+                    this.widget.act(wanted.submit, Some(text));
+                });
             }));
         });
         Some(field)
@@ -275,7 +324,16 @@ impl Tile {
             });
             window.set_client_corner_radii(Corners::all(px(self.style.tile.radius)));
         }
-        let field = self.field(&tree, cx);
+        let field = self.field(&tree, window, cx);
+        let share = self.turn.as_ref().map(|turn| {
+            let share = turn.since.elapsed().as_secs_f32() * self.speed / TURN;
+            if cx.reduce_motion() { 1. } else { share }
+        });
+        if share.is_some_and(|share| share >= 1.) {
+            self.turn = None;
+        } else if share.is_some() && !self.rests {
+            window.request_animation_frame();
+        }
         let style = match self.scale {
             1. => Cow::Borrowed(&self.style),
             scale => Cow::Owned(self.style.scaled(scale)),
@@ -288,8 +346,12 @@ impl Tile {
             scale: self.scale,
             width: config::width(self.size) * self.scale,
             height: config::height(self.size) * self.scale,
-            press: Rc::new(move |message, _, cx| {
-                let _ = this.update(cx, |this, _| this.widget.act(message, None));
+            press: Rc::new(move |message, window, cx| {
+                let at = window.mouse_position();
+                let _ = this.update(cx, |this, _| {
+                    this.pressed = Some(at);
+                    this.widget.act(message, None);
+                });
             }),
             picture: &|id| desk.runtime.pictures().get(id),
             icons: &self.icons,
@@ -301,6 +363,16 @@ impl Tile {
             grows: self.replays > 0,
             moves: false,
             beside: 0.,
+            turn: self
+                .turn
+                .as_ref()
+                .zip(share)
+                .map(|(turn, share)| draw::Turn {
+                    before: &turn.before.root,
+                    share,
+                    from: self.opener,
+                }),
+            passing: None,
         };
         let tile = draw.tile(&tree, window);
         self.moves = draw.moves;
@@ -309,6 +381,12 @@ impl Tile {
         }
         tile.into_any_element()
     }
+}
+
+fn has_field(tree: &Tree) -> bool {
+    tree.root
+        .walk()
+        .any(|node| matches!(node.part, Part::Field(_)))
 }
 
 fn stopped(reason: String) -> trilith_runtime::Tree {

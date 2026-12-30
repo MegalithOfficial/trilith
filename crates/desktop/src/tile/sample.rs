@@ -268,6 +268,8 @@ pub fn samples(
             grows: replays > 0,
             moves: false,
             beside: 0.,
+            turn: None,
+            passing: None,
         };
         div()
             .id(("sample", index))

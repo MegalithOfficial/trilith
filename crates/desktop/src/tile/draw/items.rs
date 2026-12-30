@@ -1,7 +1,7 @@
 use super::*;
 
 impl Draw<'_> {
-    pub(super) fn items(&mut self, items: &Items) -> AnyElement {
+    pub(super) fn items(&mut self, items: &Items, window: &Window) -> AnyElement {
         if items.items.is_empty() {
             return self
                 .typed(div(), self.style.text(Role::Quiet))
@@ -23,7 +23,31 @@ impl Draw<'_> {
                 .children(columns)
                 .into_any_element();
         }
-        let lines: Vec<_> = items.items.iter().map(|item| self.item(item)).collect();
+        // Facts of all lines are below each other.
+        let count = items.items.iter().map(|item| item.facts.len()).max();
+        let body = self.style.text(Role::Body);
+        let widths: Vec<f32> = (0..count.unwrap_or(0))
+            .map(|index| {
+                let facts = items.items.iter().filter_map(|item| item.facts.get(index));
+                facts
+                    .map(|fact| self.measure(fact, body, body.size, window).ceil())
+                    .fold(0., f32::max)
+            })
+            .collect();
+        let value = match widths.is_empty() {
+            true => 0.,
+            false => {
+                let values = items.items.iter().map(|item| &item.value);
+                values
+                    .map(|value| self.measure(value, body, body.size, window).ceil() + 2.)
+                    .fold(0., f32::max)
+            }
+        };
+        let marked = items.items.iter().any(|item| item.mark != Mark::None);
+        let lines = items.items.iter();
+        let lines: Vec<_> = lines
+            .map(|item| self.item(item, marked, &widths, value))
+            .collect();
         div()
             .id(self.id("list"))
             .flex()
@@ -72,7 +96,7 @@ impl Draw<'_> {
         self.pressable(column, item.press)
     }
 
-    pub(super) fn item(&mut self, item: &Item) -> AnyElement {
+    fn item(&mut self, item: &Item, marked: bool, widths: &[f32], value: f32) -> AnyElement {
         let look = &self.style.item;
         let boxed = look.level == Gauge::Fill;
         let body = self.style.text(Role::Body);
@@ -120,15 +144,20 @@ impl Draw<'_> {
             }
             None => {}
         }
-        let ink = self.ink();
+        let (ink, quiet) = (self.ink(), self.quiet());
+        let bad = match item.tone {
+            Tone::Plain => self.fill(Tone::Warning),
+            _ => ink,
+        };
         let mark = match item.mark {
+            Mark::None if marked => Some(div().flex_none().size(self.px(16.)).into_any_element()),
             Mark::None => None,
             Mark::Good => {
-                Some(icon("check", Weight::Bold, 16. * self.scale, ink).into_any_element())
+                Some(icon("check", Weight::Bold, 16. * self.scale, quiet).into_any_element())
             }
-            Mark::Bad => Some(icon("x", Weight::Bold, 16. * self.scale, ink).into_any_element()),
+            Mark::Bad => Some(icon("x", Weight::Bold, 16. * self.scale, bad).into_any_element()),
             Mark::Busy => {
-                Some(icon("dot-outline", Weight::Fill, 16. * self.scale, ink).into_any_element())
+                Some(icon("dot-outline", Weight::Fill, 16. * self.scale, quiet).into_any_element())
             }
             Mark::Checkbox(on) => Some(self.checkbox(on)),
         };
@@ -137,7 +166,6 @@ impl Draw<'_> {
         } else {
             &[]
         };
-        let quiet = self.quiet();
         let line = line.child(
             div()
                 .relative()
@@ -152,12 +180,19 @@ impl Draw<'_> {
                 .children(
                     facts
                         .iter()
-                        .map(|fact| div().text_color(quiet).child(fact.clone())),
+                        .zip(widths)
+                        .filter(|(_, width)| **width > 0.)
+                        .map(|(fact, width)| {
+                            let fact = div().flex_none().w(px(*width)).child(fact.clone());
+                            fact.text_right().text_color(quiet)
+                        }),
                 )
                 .when(!item.value.is_empty(), |line| {
                     line.child(
                         div()
                             .flex_none()
+                            .min_w(px(value))
+                            .text_right()
                             .when(
                                 item.level.is_some()
                                     && matches!(look.level, Gauge::Pixels | Gauge::Cells),
@@ -194,36 +229,58 @@ impl Draw<'_> {
         .into_any_element()
     }
 
-    pub(super) fn tabs(&mut self, tabs: &[Tab]) -> AnyElement {
+    pub(super) fn tabs(&mut self, tabs: &[Tab], window: &Window) -> AnyElement {
         let (accent, on_accent, quiet) = (self.accent(), self.on_accent(), self.quiet());
-        let tabs: Vec<_> = tabs
-            .iter()
-            .map(|tab| {
-                let label = match tab.count {
-                    Some(count) => format!("{} {count}", tab.name),
-                    None => tab.name.clone(),
-                };
-                let element = self
-                    .typed(div(), self.style.text(Role::Body))
-                    .h(self.px(30.))
-                    .px(self.px(11.))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .rounded(px(self.style.item.radius))
-                    .child(label);
-                let element = if tab.selected {
-                    element.bg(accent).text_color(on_accent)
-                } else {
-                    element.text_color(quiet)
-                };
-                self.pressable(element, Some(tab.press))
-            })
-            .collect();
-        div()
-            .flex()
-            .gap(self.px(4.))
-            .children(tabs)
-            .into_any_element()
+        let body = self.style.text(Role::Body);
+        let (height, gap) = (self.px(30.), self.px(4.));
+        let mut left = 0.;
+        let mut places = Vec::new();
+        let mut labels = Vec::new();
+        for tab in tabs {
+            let label = match tab.count {
+                Some(count) => format!("{} {count}", tab.name),
+                None => tab.name.clone(),
+            };
+            let width = self.measure(&label, body, body.size, window).ceil() + 22. * self.scale;
+            places.push((left, width));
+            left += width + f32::from(gap);
+            let element = self
+                .typed(div(), body)
+                .h(height)
+                .w(px(width))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .whitespace_nowrap()
+                .child(label);
+            labels.push(self.pressable(element, Some(tab.press)));
+        }
+        let row = div().relative().flex().flex_none().gap(gap);
+        let Some(selected) = tabs.iter().position(|tab| tab.selected) else {
+            return row.text_color(quiet).children(labels).into_any_element();
+        };
+        let radius = px(self.style.item.radius);
+        let spring = SpringAnimation::new(self.style.motion.spring(self.speed)).to(selected as f32);
+        row.with_spring(self.id("selected"), spring, move |row, at| {
+            let at = at.clamp(0., (places.len() - 1) as f32);
+            let (from, to) = (places[at.floor() as usize], places[at.ceil() as usize]);
+            let between = |from: f32, to: f32| px(from + (to - from) * at.fract());
+            let back = div()
+                .absolute()
+                .top_0()
+                .left(between(from.0, to.0))
+                .w(between(from.1, to.1))
+                .h(height)
+                .rounded(radius)
+                .bg(accent);
+            let labels = labels.into_iter().enumerate().map(|(index, label)| {
+                let covered = (1. - (at - index as f32).abs()).max(0.);
+                let color = quiet.blend(on_accent.alpha(on_accent.a * covered));
+                div().flex_none().text_color(color).child(label)
+            });
+            row.child(back).children(labels)
+        })
+        .into_any_element()
     }
 }

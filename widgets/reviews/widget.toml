@@ -6,7 +6,7 @@ Pull requests on GitHub where somebody asked for your review, or that changed
 since you gave one. Sign in once with `gh auth login`."""
 version = "0.1"
 author = "Trilith"
-sizes = ["8x4", "4x4", "4x2", "2x2"]
+sizes = ["8x4", "6x4", "4x4", "4x2", "2x2"]
 
 [permissions]
 hosts = ["api.github.com"]
