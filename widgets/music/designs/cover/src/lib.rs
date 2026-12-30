@@ -28,6 +28,11 @@ fn words(content: &str, size: f32, weight: f32, width: f32) -> Layer {
         .cut(width)
 }
 
+fn time(seconds: f32) -> String {
+    let seconds = seconds.max(0.) as u32;
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
 fn button(shape: Icon, label: &str, size: f32, message: Msg) -> Layer {
     group([
         circle(size).fill("#17151ce6"),
@@ -71,6 +76,7 @@ fn draw(track: Option<Track>, place: &Place) -> Scene {
     let (size, edge) = if large { (20., 24.) } else { (17., 18.) };
     let wide = place.columns >= 4;
     let from_right = |buttons: f32| w - edge - size - buttons * (2. * size + 8.);
+    let timed = wide && track.length > 0.;
     let bottom = h - edge - 12.;
 
     Scene::new()
@@ -102,11 +108,19 @@ fn draw(track: Option<Track>, place: &Place) -> Scene {
                 &track.artist,
                 if large { 17. } else { 14. },
                 500.,
-                w - 2. * edge,
+                w - 2. * edge - if timed { 104. } else { 0. },
             )
             .opacity(0.8)
             .at(edge, bottom),
         )
+        .add_if(timed, || {
+            let (position, length) = (time(track.position.min(track.length)), time(track.length));
+            words(&format!("{position} / {length}"), 14., 500., 100.)
+                .anchor(Across::End, Along::Baseline)
+                .opacity(0.8)
+                .name("time")
+                .at(w - edge, bottom)
+        })
         .add(
             rect(w - 2. * edge, 3.)
                 .radius(1.5)
