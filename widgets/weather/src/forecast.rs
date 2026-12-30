@@ -41,6 +41,8 @@ struct Current {
 struct Hourly {
     time: Vec<String>,
     temperature_2m: Vec<f32>,
+    weather_code: Vec<u8>,
+    is_day: Vec<u8>,
 }
 
 #[derive(Deserialize)]
@@ -66,6 +68,8 @@ pub struct Forecast {
 pub struct Hour {
     pub hour: u8,
     pub temperature: f32,
+    pub kind: Kind,
+    pub night: bool,
 }
 
 #[derive(Serialize)]
@@ -139,7 +143,8 @@ impl Answer {
             hourly,
             daily,
         } = self;
-        let hours = hourly.time.iter().zip(hourly.temperature_2m);
+        let skies = hourly.weather_code.into_iter().zip(hourly.is_day);
+        let hours = hourly.time.iter().zip(hourly.temperature_2m).zip(skies);
         let days: Vec<Day> = daily
             .time
             .iter()
@@ -167,10 +172,12 @@ impl Answer {
             kind: Kind::of(current.weather_code),
             night: current.is_day == 0,
             hours: hours
-                .filter_map(|(time, temperature)| {
+                .filter_map(|((time, temperature), (code, day))| {
                     Some(Hour {
                         hour: time.get(11..13)?.parse().ok()?,
                         temperature,
+                        kind: Kind::of(code),
+                        night: day == 0,
                     })
                 })
                 .collect(),

@@ -6,7 +6,7 @@ Type to add something and click to check it off. Every copy of the widget has
 a list of its own."""
 version = "0.1"
 author = "Trilith"
-sizes = ["4x4", "4x2"]
+sizes = ["4x4", "4x2", "2x2"]
 
 [settings.title]
 label = "Title"

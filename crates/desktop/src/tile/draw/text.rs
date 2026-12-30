@@ -12,13 +12,16 @@ impl Draw<'_> {
         }
     }
 
-    pub(super) fn text(&self, text: &Text, window: &mut Window) -> AnyElement {
+    pub(super) fn text(&mut self, text: &Text, window: &mut Window) -> AnyElement {
         let kind = self.style.text(text.role);
         let color = match text.tone {
             Tone::Plain if text.role == Role::Quiet => self.quiet(),
             Tone::Plain => self.ink(),
             tone => self.fill(tone).alpha(1.),
         };
+        if text.role == Role::Hero && !text.content.contains('\u{1}') {
+            return self.number(text, color, window);
+        }
         let lit = self.glow.read(&text.content);
         let mut element = self.typed(div(), kind).text_color(color);
         if kind.fit {
@@ -59,13 +62,19 @@ impl Draw<'_> {
             .into_any_element()
     }
 
+    pub(super) fn face(&self, kind: &Type) -> Font {
+        let family = kind.font.as_ref().unwrap_or(&self.style.font);
+        Font {
+            weight: kind.weight(),
+            ..font(family.clone())
+        }
+    }
+
     pub(super) fn measure(&self, content: &str, kind: &Type, size: f32, window: &Window) -> f32 {
-        let mut face = font(kind.font.clone().unwrap_or_else(|| self.style.font.clone()));
-        face.weight = kind.weight();
         let line: SharedString = content.lines().next().unwrap_or_default().to_owned().into();
         let run = TextRun {
             len: line.len(),
-            font: face,
+            font: self.face(kind),
             color: self.ink(),
             background_color: None,
             underline: None,
@@ -76,51 +85,5 @@ impl Draw<'_> {
             .shape_line(line, px(size), &[run], None)
             .width
             .into()
-    }
-
-    pub(super) fn widths_beside_hero(&self, row: &Node, gap: f32, window: &Window) -> f32 {
-        let texts = || {
-            row.children.iter().filter_map(|child| match &child.part {
-                Part::Text(text) => Some(text),
-                _ => None,
-            })
-        };
-        if !texts().any(|text| text.role == Role::Hero) {
-            return self.beside;
-        }
-        texts()
-            .filter(|text| text.role != Role::Hero)
-            .map(|text| {
-                let kind = self.style.text(text.role);
-                self.measure(&text.content, kind, kind.size, window).ceil() + gap + 1.
-            })
-            .sum()
-    }
-
-    pub(super) fn fit(&self, content: &str, kind: &Type, window: &Window) -> f32 {
-        const TRIED: f32 = 100.;
-        let look = &self.style.tile;
-        let line = |role| {
-            let kind = self.style.text(role);
-            kind.line(kind.size)
-        };
-        let width = self.width - look.padding * 2. - self.beside;
-        let gauge = match look.gauge {
-            Gauge::Pixels => 20.,
-            Gauge::Cells => 12.,
-            _ => 8.,
-        } * self.scale
-            + look.gap;
-        let height = self.height
-            - look.padding * 2.
-            - line(Role::Label)
-            - line(Role::Quiet)
-            - look.tight
-            - gauge;
-        let shaped = self.measure(content, kind, TRIED, window).max(1.) / TRIED;
-        kind.size
-            .min(width / shaped)
-            .min(height / kind.line(1.))
-            .max(12. * self.scale)
     }
 }

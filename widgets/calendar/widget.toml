@@ -2,8 +2,8 @@ id = "calendar"
 name = "Calendar"
 about = "See today in its month."
 description = """
-The current month with today marked, and how many days of it are left. It
-turns the page by itself at midnight."""
+The current month with today marked, and how many days of it are left. Turn
+the pages to see other months; at midnight it moves on by itself."""
 version = "0.1"
 author = "Trilith"
-sizes = ["4x4"]
+sizes = ["4x4", "4x2", "2x2"]

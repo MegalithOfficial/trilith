@@ -1,6 +1,7 @@
 mod draw;
 mod glow;
 pub mod icons;
+mod past;
 pub mod sample;
 pub mod scene;
 pub mod style;
@@ -20,6 +21,7 @@ use gpui::{
     WindowBackgroundAppearance, div, prelude::*, px,
 };
 use icons::Icons;
+use past::Past;
 use std::{borrow::Cow, rc::Rc, sync::Arc, time::Instant};
 use trilith_runtime::{
     State, Tree, Widget,
@@ -60,6 +62,7 @@ pub struct Tile {
     pub stage: Entity<Stage>,
     pub icons: Icons,
     glow: Rc<Glow>,
+    past: Past,
     _watching: Task<()>,
     mark: Option<Mark>,
     /// Whether nobody can see it.
@@ -95,6 +98,7 @@ impl Tile {
             stage: cx.new(|_| Stage::new(files)),
             icons: Icons::default(),
             glow: Rc::default(),
+            past: Past::default(),
             mark: None,
             rests: false,
             room: 0.,
@@ -132,6 +136,7 @@ impl Tile {
             stage,
             icons: of.icons.clone(),
             glow: Rc::default(),
+            past: Past::default(),
             _watching,
             mark: None,
             rests: stays,
@@ -266,12 +271,18 @@ impl Tile {
         let this = cx.weak_entity();
         field.update(cx, |field, _| {
             field.placeholder = wanted.placeholder.into();
-            field.on_submit = Some(Rc::new(move |text, cx| {
+            let send = Rc::new(move |text, cx: &mut gpui::App| {
                 let _ = this.update(cx, |this, _| {
-                    this.pressed = this.opener.or(Some(Point::default()));
+                    if !wanted.live {
+                        this.pressed = this.opener.or(Some(Point::default()));
+                    }
                     this.widget.act(wanted.submit, Some(text));
                 });
-            }));
+            });
+            match wanted.live {
+                true => field.on_change = Some(send),
+                false => field.on_submit = Some(send),
+            }
         });
         Some(field)
     }
@@ -372,6 +383,9 @@ impl Tile {
         } else if share.is_some() && !self.rests {
             window.request_animation_frame();
         }
+        self.past
+            .still
+            .set(self.rests || share.is_some() || cx.reduce_motion());
         let style = match self.scale {
             1. => Cow::Borrowed(&self.style),
             scale => Cow::Owned(self.style.scaled(scale)),
@@ -394,10 +408,12 @@ impl Tile {
             picture: &|id| desk.runtime.pictures().get(id),
             icons: &self.icons,
             glow: &self.glow,
+            past: &self.past,
             field: field.map(|field| field.into_any_element()),
             next: 0,
             grows: false,
-            beside: 0.,
+            hovered: window.is_window_hovered(),
+            room: gpui::Size::default(),
             turn: self
                 .turn
                 .as_ref()
@@ -451,7 +467,7 @@ fn stopped(reason: String) -> trilith_runtime::Tree {
                 children: Vec::new(),
                 align: Align::Start,
                 spread: false,
-                tight: true,
+                spacing: view::Spacing::Tight,
             }),
             children: vec![
                 text("This widget isn't running".into(), Role::Label),

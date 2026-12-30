@@ -1,5 +1,5 @@
 use crate::{
-    Cx, Handlers, Settings, Size, Source, Task, Widget,
+    Cx, Handlers, Icon, Settings, Size, Source, Task, Widget,
     bindings::{self, Setting, Value, trilith::widget::host},
     notice,
 };
@@ -102,7 +102,7 @@ impl<W: Widget> Runner<W> {
             let Some(data) = &running.data else {
                 let problem = running.problem.clone()?;
                 return Some(
-                    notice::<W::Msg>("Nothing to show yet", problem)
+                    notice::<W::Msg>(Icon::WARNING_CIRCLE, "Nothing to show yet", problem)
                         .lower(&mut Handlers::starting_at(0)),
                 );
             };

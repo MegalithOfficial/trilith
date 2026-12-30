@@ -10,6 +10,7 @@ enum Msg {
     OpenAll,
     Find,
     Search(String),
+    Close,
 }
 
 #[derive(Clone, Copy, PartialEq, Deserialize)]
@@ -73,8 +74,28 @@ fn ago(seconds: i64) -> String {
     }
 }
 
-fn line(pull: &Pull, size: Size, tab: Tab, one_repository: bool, now: i64) -> Item<Msg> {
-    let line = item(&pull.title)
+/// Splits `fix(world): stop chunks` into what it is about and what it does.
+fn split(title: &str) -> (Option<&str>, String) {
+    let read = || {
+        let (kind, rest) = title.split_once(": ")?;
+        let kind = kind.trim_end_matches('!');
+        let (kind, scope) = match kind.strip_suffix(')') {
+            Some(kind) => kind
+                .split_once('(')
+                .map(|(kind, scope)| (kind, Some(scope)))?,
+            None => (kind, None),
+        };
+        let is_kind = !kind.is_empty() && kind.bytes().all(|byte| byte.is_ascii_lowercase());
+        let first = rest.chars().next().filter(|_| is_kind)?;
+        let rest = first.to_uppercase().chain(rest.chars().skip(1)).collect();
+        Some((scope, rest))
+    };
+    read().unwrap_or((None, title.to_owned()))
+}
+
+fn line(pull: &Pull, size: Size, one_repository: bool, now: i64) -> Item<Msg> {
+    let (scope, title) = split(&pull.title);
+    let line = item(title)
         .mark(match pull.checks {
             Checks::None => Mark::None,
             Checks::Running => Mark::Busy,
@@ -82,30 +103,32 @@ fn line(pull: &Pull, size: Size, tab: Tab, one_repository: bool, now: i64) -> It
             Checks::Failed => Mark::Bad,
         })
         .dim_if(pull.draft)
+        .value(ago(now - pull.updated))
         .press(Msg::Open(pull.url.clone()));
-    if !size.is_wide() {
-        return line.value(format!("#{}", pull.number));
-    }
-    let note = match pull.why {
-        _ if pull.draft && tab == Tab::Draft => String::new(),
-        _ if pull.draft => "Draft".to_owned(),
-        Why::Asked => String::new(),
-        Why::AskedAgain => "Again".to_owned(),
-        Why::Updated if pull.new_commits == 1 => "1 commit".to_owned(),
-        Why::Updated if pull.new_commits > 1 => format!("{} commits", pull.new_commits),
-        Why::Updated => "Updated".to_owned(),
+    let about = match scope {
+        _ if !one_repository => format!("{} #{}", pull.repository, pull.number),
+        Some(scope) => format!("{scope} #{}", pull.number),
+        None => format!("#{}", pull.number),
     };
-    let mut line = line.fact(note);
-    if size.columns >= 8 {
-        let (more, less) = (thousands(pull.additions), thousands(pull.deletions));
-        line = line.fact(format!("+{more} −{less}"));
+    if !size.is_wide() {
+        return if size.is_tall() {
+            line.note(about)
+        } else {
+            line
+        };
     }
-    line.fact(if one_repository {
-        format!("#{}", pull.number)
-    } else {
-        format!("{} #{}", pull.repository, pull.number)
-    })
-    .value(ago(now - pull.updated))
+    let line = match pull.why {
+        _ if pull.draft => line.fact("Draft"),
+        Why::Asked => line.fact(""),
+        Why::AskedAgain => line.news("Again"),
+        Why::Updated if pull.new_commits > 0 => line.news(format!("{} new", pull.new_commits)),
+        Why::Updated => line.news("Updated"),
+    };
+    if size.columns < 8 {
+        return line.fact(format!("#{}", pull.number));
+    }
+    let (more, less) = (thousands(pull.additions), thousands(pull.deletions));
+    line.fact(format!("+{more} −{less}")).fact(about)
 }
 
 impl Widget for Reviews {
@@ -131,8 +154,30 @@ impl Widget for Reviews {
     fn view(&self, (pulls, now): &Self::Data, size: Size) -> View<Msg> {
         let count = |tab: Tab| pulls.iter().filter(|pull| tab.has(pull)).count();
         if size.is_small() {
-            let note = format!("{} updated", count(Tab::Updated));
-            return figure("Reviews", pulls.len(), "", note).press(Msg::OpenAll);
+            let (asked, updated, drafts) =
+                (count(Tab::Asked), count(Tab::Updated), count(Tab::Draft));
+            let parts = [
+                (asked, Tone::Active),
+                (updated, Tone::Plain),
+                (drafts, Tone::Plain),
+            ];
+            let whole = pulls.len().max(1) as f32;
+            let parts = parts.into_iter().filter(|(count, _)| *count > 0);
+            return View::from(col![
+                row![
+                    text("To review").label(),
+                    spacer(),
+                    icon(Icon::GIT_PULL_REQUEST).label()
+                ],
+                spacer(),
+                col![
+                    text(asked).hero(),
+                    text(format!("{updated} updated, {drafts} drafts")).quiet(),
+                ]
+                .tight(),
+                shares(parts.map(|(count, tone)| (count as f32 / whole, tone))),
+            ])
+            .press(Msg::OpenAll);
         }
         let searching = self.searching && size.is_tall();
         let tab = if searching { Tab::All } else { self.tab };
@@ -147,7 +192,7 @@ impl Widget for Reviews {
             .windows(2)
             .all(|pair| pair[0].repository == pair[1].repository);
         let lines = list(
-            shown.map(|pull| line(pull, size, tab, one_repository, now.unix)),
+            shown.map(|pull| line(pull, size, one_repository, now.unix)),
             if searching {
                 "Nothing found"
             } else {
@@ -156,12 +201,8 @@ impl Widget for Reviews {
         )
         .grow();
         if searching {
-            let wanted = if self.search.is_empty() {
-                field("Title, repository or number", Msg::Search).grow()
-            } else {
-                text(&self.search).label().grow()
-            };
-            let close = button(Icon::X, "Stop searching", Msg::Search(String::new()));
+            let wanted = live_field("Title, area or number", Msg::Search).grow();
+            let close = button(Icon::X, "Stop searching", Msg::Close);
             return col![row![wanted, close].align(Align::Center), lines].into();
         }
 
@@ -192,9 +233,10 @@ impl Widget for Reviews {
             Msg::Open(url) => cx.open(&url),
             Msg::OpenAll => cx.open("https://github.com/pulls/review-requested"),
             Msg::Find => self.searching = true,
-            Msg::Search(text) => {
-                self.searching = !text.is_empty();
-                self.search = text;
+            Msg::Search(text) => self.search = text,
+            Msg::Close => {
+                self.searching = false;
+                self.search.clear();
             }
         }
     }
@@ -213,3 +255,19 @@ impl Widget for Reviews {
 }
 
 trilith::widget!(Reviews);
+
+#[cfg(test)]
+mod tests {
+    use super::split;
+
+    #[test]
+    fn conventional_titles_are_split() {
+        assert_eq!(
+            split("fix(world): stop chunks"),
+            (Some("world"), "Stop chunks".into())
+        );
+        assert_eq!(split("feat!: add bees"), (None, "Add bees".into()));
+        assert_eq!(split("Note: a title"), (None, "Note: a title".into()));
+        assert_eq!(split("Bump serde"), (None, "Bump serde".into()));
+    }
+}

@@ -55,63 +55,91 @@ fn degrees(temperature: f32) -> String {
 
 impl Place {
     fn now(&self, forecast: &Forecast, size: Size) -> View<Msg> {
-        let now = degrees(forecast.temperature);
-        let range = format!("{} to {}", degrees(forecast.low), degrees(forecast.high));
         let kind = forecast.kind;
+        let now = text(degrees(forecast.temperature)).hero();
+        let about = text(kind.name()).quiet();
+        let extremes = format!(
+            "High {}, low {}",
+            degrees(forecast.high),
+            degrees(forecast.low)
+        );
+        let extremes = text(extremes).quiet();
+        let name = text(&self.name).label();
         if size.is_small() {
-            return figure(&self.name, now, "", kind.name());
-        }
-        let hours: Vec<_> = forecast.hours.iter().take(9).collect();
-        let warmth = |hour: &&forecast::Hour| hour.temperature;
-        let coldest = hours.iter().map(warmth).fold(f32::MAX, f32::min);
-        let warmest = hours.iter().map(warmth).fold(f32::MIN, f32::max);
-        // The lowest bar still has to be seen, and calm days shouldn't look wild.
-        let span = (warmest - coldest).max(4.);
-        let bars = hours
-            .iter()
-            .map(|hour| 0.35 + 0.65 * (hour.temperature - coldest) / span);
-        let labels = hours
-            .iter()
-            .step_by(2)
-            .enumerate()
-            .map(|(index, hour)| match index {
-                0 => "Now".to_owned(),
-                _ => hour.hour.to_string(),
-            });
-        let chart = bar_chart(bars).labels(labels).mark(0);
-        let about = |part: Part<Msg>| {
-            col![
-                text(&self.name).label(),
+            return col![
+                row![
+                    name,
+                    spacer(),
+                    icon(kind.icon(forecast.night)).title().into_part()
+                ],
                 spacer(),
-                part,
-                text(kind.name()).quiet(),
-                text(range.clone()).quiet(),
+                now,
+                col![about, extremes].tight(),
             ]
-            .tight()
-        };
-        if !size.is_tall() {
-            return row![about(text(now).hero().into_part()).grow(), chart.grow()].into();
+            .into();
         }
-        let days = forecast.days.iter().map(|day| {
-            let kind = day.kind.name().to_lowercase();
-            item(format!("{}, {kind}", day.name)).value(format!(
-                "{} / {}",
-                degrees(day.high),
-                degrees(day.low)
-            ))
-        });
+        let hours = forecast.hours.iter().take(6).enumerate().map(hour);
+        let hours = row(hours.collect());
+        if !size.is_tall() {
+            let top = row![col![name, about].tight(), spacer(), now];
+            return col![top, spacer(), hours].into();
+        }
         col![
-            row![
-                col![text(&self.name).label(), text(kind.name()).quiet()].tight(),
-                spacer(),
-                icon(kind.icon(forecast.night)).title(),
-                text(now).title(),
-            ],
-            chart.grow(),
-            list(days, ""),
+            row![col![name, about, extremes].tight(), spacer(), now],
+            hours,
+            days(forecast).grow(),
         ]
         .into()
     }
+}
+
+fn hour((index, hour): (usize, &forecast::Hour)) -> Part<Msg> {
+    let name = match index {
+        0 => "Now".to_owned(),
+        _ => hour.hour.to_string(),
+    };
+    col![
+        text(name).quiet(),
+        icon(hour.kind.icon(hour.night)).title(),
+        text(degrees(hour.temperature)).label(),
+    ]
+    .tight()
+    .align(Align::Center)
+    .grow()
+}
+
+/// Columns, so that the scale of every day starts at the same place.
+fn days(forecast: &Forecast) -> Part<Msg> {
+    let today = forecast::Day {
+        name: "Today",
+        kind: forecast.kind,
+        high: forecast.high,
+        low: forecast.low,
+    };
+    let days: Vec<_> = [&today].into_iter().chain(&forecast.days).collect();
+    let coldest = days.iter().map(|day| day.low).fold(f32::MAX, f32::min);
+    let warmest = days.iter().map(|day| day.high).fold(f32::MIN, f32::max);
+    let place = |temperature| (temperature - coldest) / (warmest - coldest).max(1.);
+    let each = |part: &dyn Fn(&forecast::Day) -> Part<Msg>| {
+        column(days.iter().map(|day| part(day)).collect()).spread()
+    };
+    let ranges = days.iter().enumerate().map(|(index, day)| {
+        let range = range(place(day.low), place(day.high));
+        match index {
+            0 => range.point(place(forecast.temperature)).into_part(),
+            _ => range.into_part(),
+        }
+    });
+    row![
+        each(&|day| text(day.name).label().into_part()),
+        each(&|day| icon(day.kind.icon(false)).label().into_part()),
+        each(&|day| text(degrees(day.low)).align(Align::End).into_part()),
+        column(ranges.collect()).spread().grow(),
+        each(&|day| text(degrees(day.high))
+            .label()
+            .align(Align::End)
+            .into_part()),
+    ]
 }
 
 impl Widget for Place {
@@ -137,7 +165,7 @@ impl Widget for Place {
             return http::get(format!(
                 "https://api.open-meteo.com/v1/forecast?latitude={latitude}&longitude={longitude}\
                  &current=temperature_2m,weather_code,is_day\
-                 &hourly=temperature_2m,weather_code&forecast_hours=12\
+                 &hourly=temperature_2m,weather_code,is_day&forecast_hours=12\
                  &daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=5\
                  &timezone=auto&temperature_unit={unit}"
             ))
@@ -159,9 +187,9 @@ impl Widget for Place {
         match weather {
             Weather::Forecast(forecast) => self.now(forecast, size),
             Weather::NoPlace => col![
-                text("Weather").label(),
-                text("Which city?").quiet(),
+                row![text("Weather").label(), spacer(), icon(Icon::CLOUD_SUN)],
                 spacer(),
+                text("Which city?").quiet(),
                 field("City", Msg::Search),
             ]
             .into(),

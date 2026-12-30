@@ -78,6 +78,15 @@ pub mod clock {
     }
 }
 
+/// Up to the first day of a month.
+fn days_since_1970(year: i32, month: u8) -> i64 {
+    // Years that start in March have the leap day at their end.
+    let year = i64::from(year) - i64::from(month < 3);
+    let months = (i64::from(month) + 9) % 12;
+    let days = 365 * year + year.div_euclid(4) - year.div_euclid(100) + year.div_euclid(400);
+    days + (153 * months + 2) / 5 - 719_468
+}
+
 impl types::Moment {
     pub fn weekday_name(&self) -> &'static str {
         const NAMES: [&str; 7] = [
@@ -90,6 +99,25 @@ impl types::Moment {
             "Sunday",
         ];
         NAMES[usize::from(self.weekday) % 7]
+    }
+
+    /// The first day of another month, such as -1 for the one before.
+    pub fn month_from_now(&self, months: i32) -> Self {
+        let index = self.year * 12 + i32::from(self.month) - 1 + months;
+        let (year, month) = (index.div_euclid(12), index.rem_euclid(12) as u8 + 1);
+        let since = days_since_1970(year, month);
+        let next = days_since_1970(year + month as i32 / 12, month % 12 + 1);
+        Self {
+            unix: self.unix + 86_400 * (since - days_since_1970(self.year, self.month))
+                - 86_400 * (i64::from(self.day) - 1),
+            year,
+            month,
+            day: 1,
+            // The first day of 1970 was a Thursday.
+            weekday: (since + 3).rem_euclid(7) as u8,
+            days_in_month: (next - since) as u8,
+            ..*self
+        }
     }
 
     pub fn month_name(&self) -> &'static str {
@@ -251,5 +279,42 @@ pub mod http {
             bail!("the server answered with HTTP {}", response.status);
         }
         serde_json::from_slice(&response.body).context("the server sent something unexpected")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::types::Moment;
+
+    #[test]
+    fn other_months_start_on_the_right_day() {
+        // Wednesday.
+        let now = Moment {
+            unix: 1_798_588_800,
+            year: 2026,
+            month: 12,
+            day: 30,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            weekday: 2,
+            days_in_month: 31,
+        };
+        let month = |away| {
+            let month = now.month_from_now(away);
+            let Moment {
+                year,
+                month,
+                weekday,
+                days_in_month,
+                ..
+            } = month;
+            (year, month, weekday, days_in_month)
+        };
+        assert_eq!(month(0), (2026, 12, 1, 31));
+        assert_eq!(month(1), (2027, 1, 4, 31));
+        assert_eq!(month(14), (2028, 2, 1, 29));
+        assert_eq!(month(-10), (2026, 2, 6, 28));
+        assert_eq!(now.month_from_now(1).unix, now.unix + 2 * 86_400);
     }
 }

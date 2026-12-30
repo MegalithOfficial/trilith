@@ -1,10 +1,39 @@
 use super::*;
+use gpui::Context;
+use std::time::Duration;
+
+const TIP_DELAY: Duration = Duration::from_millis(120);
+
+/// Tells more about what the pointer is on.
+#[derive(Clone)]
+struct Tip {
+    text: SharedString,
+    font: String,
+    size: f32,
+    back: Hsla,
+    ink: Hsla,
+    radius: f32,
+}
+
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(self.size * 0.6))
+            .py(px(self.size * 0.25))
+            .rounded(px(self.radius))
+            .bg(self.back)
+            .text_color(self.ink)
+            .font_family(self.font.clone())
+            .text_size(px(self.size))
+            .child(self.text.clone())
+    }
+}
 
 impl Draw<'_> {
-    pub(super) fn bar(&mut self, level: f32, fill: Hsla) -> AnyElement {
+    pub(super) fn bar(&mut self, level: f32, height: f32, fill: Hsla) -> AnyElement {
         let track = self.track();
         let line = self.style.tile.gauge == Gauge::Line;
-        let height = self.scale * if line { 2. } else { 8. };
+        let height = self.scale * if line { 2. } else { height };
         let inner = filling(height / 2., fill).h_full();
         div()
             .relative()
@@ -53,13 +82,9 @@ impl Draw<'_> {
     }
 
     pub(super) fn chart(&mut self, chart: &Chart) -> AnyElement {
-        let highest = chart
-            .values
-            .iter()
-            .copied()
-            .fold(0f32, f32::max)
-            .max(f32::EPSILON);
-        let (fill, ink) = (self.fill(Tone::Plain), self.ink());
+        let highest = chart.values.iter().copied().fold(0f32, f32::max);
+        let highest = chart.most.unwrap_or(highest).max(f32::EPSILON);
+        let (fill, ink, accent) = (self.fill(Tone::Plain), self.ink(), self.accent());
         let scale = self.scale;
         let plot = match chart.kind {
             ChartKind::Bars => {
@@ -72,8 +97,8 @@ impl Draw<'_> {
                         let bar = div()
                             .w_full()
                             .min_h(self.px(2.))
-                            .rounded(px(self.style.item.radius.min(6. * self.scale)))
-                            .bg(if marked { ink } else { fill });
+                            .rounded(px(self.style.item.radius.min(2. * self.scale)))
+                            .bg(if marked { accent } else { ink.opacity(0.35) });
                         div()
                             .flex_1()
                             .h_full()
@@ -124,95 +149,162 @@ impl Draw<'_> {
     }
 
     pub(super) fn month(&mut self, month: &Month) -> AnyElement {
-        let boxed = self.style.item.level == Gauge::Fill;
-        let radius = px(self.style.item.radius);
+        let (days, offset, today) = (
+            i32::from(month.days),
+            i32::from(month.offset),
+            i32::from(month.today),
+        );
+        let weeks = (offset + days + 6) / 7;
+        let small = self.room.width < 260. * self.scale;
+        let head = if small { 16. } else { 24. } * self.scale;
+        let height = (self.room.height - head) / weeks as f32;
+        let round = height.min(if small { 21. } else { 34. } * self.scale);
+        let radius = px(self.style.item.radius.min(round / 2.));
         let (ink, quiet, accent, on_accent) =
             (self.ink(), self.quiet(), self.accent(), self.on_accent());
-        let past = self.fill(Tone::Plain);
-        let kind = self.style.text(Role::Body);
-        let cell = || div().flex_1().flex().items_center().justify_center();
-        let week = |cells: Vec<gpui::Div>| div().flex().flex_1().children(cells);
-        let days = ["M", "T", "W", "T", "F", "S", "S"];
-        let head = week(
-            days.iter()
-                .map(|day| cell().text_size(self.px(12.)).text_color(quiet).child(*day))
-                .collect(),
-        );
-        let weeks = (i32::from(month.offset) + i32::from(month.days) + 6) / 7;
-        let rows = (0..weeks).map(|row| {
-            week(
-                (0..7)
-                    .map(|column| {
-                        let day = row * 7 + column - i32::from(month.offset) + 1;
-                        if day < 1 || day > i32::from(month.days) {
-                            return cell();
-                        }
-                        let text = cell().child(day.to_string());
-                        if day == i32::from(month.today) {
-                            return text
-                                .bg(accent)
-                                .text_color(on_accent)
-                                .rounded(radius)
-                                .font_weight(FontWeight::SEMIBOLD);
-                        }
-                        if day > i32::from(month.today) {
-                            return text.text_color(ink);
-                        }
-                        if !boxed {
-                            return text.text_color(ink.alpha(0.66));
-                        }
-                        let text = text.bg(past);
-                        let text = if column == 0 || day == 1 {
-                            text.rounded_l(radius)
-                        } else {
-                            text
-                        };
-                        if column == 6 || day + 1 == i32::from(month.today) {
-                            text.rounded_r(radius)
-                        } else {
-                            text
-                        }
-                    })
-                    .collect(),
-            )
+        let band = self.track().opacity(0.7);
+        let is_here = today > 0 && today <= days;
+
+        let cell = || {
+            div()
+                .relative()
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+        };
+        let size = px(if small { 12. } else { 13. } * self.scale);
+        let names = div().flex().flex_none().h(px(head)).text_size(size);
+        let names = names
+            .text_color(quiet)
+            .children(["M", "T", "W", "T", "F", "S", "S"].map(|name| cell().child(name)));
+        let weeks = (0..weeks).map(|week| {
+            let cells = (0..7).map(|column| {
+                let day = week * 7 + column - offset + 1;
+                if day < 1 || day > days {
+                    return cell();
+                }
+                if day == today {
+                    let mark = div()
+                        .size(px(round))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(radius)
+                        .bg(accent)
+                        .text_color(on_accent)
+                        .font_weight(FontWeight::BOLD);
+                    return cell().child(mark.child(day.to_string()));
+                }
+                let is_quiet = day < today || column > 4;
+                cell()
+                    .text_color(if is_quiet { quiet } else { ink })
+                    .child(day.to_string())
+            });
+            let is_now = is_here && (offset + today - 1) / 7 == week;
+            let band = is_now.then(|| {
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(px((height - round) / 2.))
+                    .h(px(round))
+                    .rounded(radius)
+                    .bg(band)
+            });
+            div()
+                .relative()
+                .flex()
+                .flex_none()
+                .h(px(height))
+                .children(band)
+                .children(cells.collect::<Vec<_>>())
         });
-        self.typed(div(), kind)
+        self.typed(div(), self.style.text(Role::Body))
+            .when(small, |month| month.text_size(self.px(12.5)))
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .w_full()
-            .gap(self.px(3.))
-            .child(head)
-            .children(rows)
+            .child(names)
+            .children(weeks)
             .into_any_element()
     }
 
-    pub(super) fn heat(&self, weeks: &[Vec<u8>]) -> AnyElement {
+    pub(super) fn heat(&mut self, heat: &Heat) -> AnyElement {
         let ink = self.ink();
-        let heat = self.style.colors.heat;
-        let heat = heat.map_or(ink, |heat| heat.on(&self.around));
+        let hot = self.style.colors.heat;
+        let hot = hot.map_or(ink, |heat| heat.on(&self.around));
         let radius = px(self.style.item.radius.min(3. * self.scale));
-        div()
-            .flex()
-            .flex_1()
-            .w_full()
-            .gap(self.px(3.))
-            .children(weeks.iter().map(|week| {
+        let edge = self.px(1.5);
+        let today = heat
+            .weeks
+            .iter()
+            .map(Vec::len)
+            .sum::<usize>()
+            .checked_sub(1);
+        let whole = self.id("heat");
+        let mut day = 0;
+        let weeks: Vec<_> = heat
+            .weeks
+            .iter()
+            .map(|week| {
+                let days = week.iter().map(|&count| {
+                    let strength = [0.09, 0.26, 0.46, 0.7, 1.][usize::from(count.min(4))];
+                    let note = heat.notes.get(day).cloned();
+                    let is_today = today == Some(day);
+                    day += 1;
+                    div()
+                        .id(day)
+                        .h(self.px(11.))
+                        .rounded(radius)
+                        .bg(if count == 0 { ink } else { hot }.alpha(strength))
+                        .when(is_today, |day| {
+                            day.shadow(vec![
+                                BoxShadow::new(px(0.), px(0.), ink).spread_radius(edge),
+                            ])
+                        })
+                        .when_some(note, |day, note| {
+                            let tip = self.tip(note);
+                            day.hover(move |day| day.border_1().border_color(ink))
+                                .tooltip_show_delay(TIP_DELAY)
+                                .tooltip(move |_, cx| cx.new(|_| tip.clone()).into())
+                        })
+                });
+                let days: Vec<_> = days.collect();
                 div()
                     .flex_1()
                     .flex()
                     .flex_col()
                     .gap(self.px(3.))
-                    .children(week.iter().map(|&day| {
-                        let strength = [0.09, 0.26, 0.46, 0.7, 1.][usize::from(day.min(4))];
-                        div()
-                            .h(self.px(11.))
-                            .rounded(radius)
-                            .bg(if day == 0 { ink } else { heat }.alpha(strength))
-                    }))
-            }))
+                    .children(days)
+            })
+            .collect();
+        div()
+            .id(whole)
+            .flex()
+            .flex_1()
+            .w_full()
+            .gap(self.px(3.))
+            .children(weeks)
             .into_any_element()
+    }
+
+    fn tip(&self, text: String) -> Tip {
+        Tip {
+            text: text.into(),
+            font: self.style.font.clone(),
+            size: self.style.text(Role::Quiet).size,
+            back: self.ink().alpha(1.),
+            ink: if is_light(self.ink()) {
+                gpui::black()
+            } else {
+                gpui::white()
+            },
+            radius: self.style.item.radius.min(7. * self.scale),
+        }
     }
 
     pub(super) fn drawing(&self, drawing: &Drawing) -> AnyElement {

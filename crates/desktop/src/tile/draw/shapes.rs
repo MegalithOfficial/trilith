@@ -47,37 +47,6 @@ pub(super) fn disc(level: f32, fill: Hsla, track: Hsla) -> impl IntoElement {
     .size_full()
 }
 
-pub(super) fn arc(level: f32, scale: f32, fill: Hsla, track: Hsla) -> impl IntoElement {
-    let thick = 8. * scale;
-    canvas(
-        |_, _, _| (),
-        move |bounds, (), window, _| {
-            let radius = f32::from(bounds.size.width) / 2. - thick / 2.;
-            let mut back = PathBuilder::stroke(px(thick));
-            circle(&mut back, bounds.center(), radius);
-            if let Ok(path) = back.build() {
-                window.paint_path(path, track);
-            }
-            /* The start and the end of a full arc are the same point, which
-            draws nothing. */
-            let level = level.min(0.999);
-            let mut front = PathBuilder::stroke(px(thick));
-            front.move_to(on_circle(bounds.center(), radius, 0.));
-            front.arc_to(
-                point(px(radius), px(radius)),
-                px(0.),
-                level > 0.5,
-                true,
-                on_circle(bounds.center(), radius, level),
-            );
-            if let Ok(path) = front.build() {
-                window.paint_path(path, fill);
-            }
-        },
-    )
-    .size_full()
-}
-
 pub(super) fn line(
     values: &[f32],
     bounds: Bounds<Pixels>,

@@ -32,30 +32,54 @@ impl Widget for Tasks {
     }
 
     fn view(&self, tasks: &Vec<Task>, size: Size) -> View<Msg> {
-        let left = tasks.iter().filter(|task| !task.done).count();
-        let shown = tasks.iter().enumerate();
-        // Without room for all, only what is left counts.
-        let shown = shown.filter(|(_, task)| size.is_tall() || !task.done);
-        let lines = shown.map(|(index, task)| {
+        let (done, left): (Vec<_>, Vec<_>) =
+            tasks.iter().enumerate().partition(|(_, task)| task.done);
+        let title = text(&self.title).label();
+        let progress = blocks(tasks.len(), done.len());
+        if size.is_small() {
+            let (count, note) = match left.first() {
+                Some((_, next)) => (left.len(), format!("Next: {}", next.text)),
+                None => (0, "Nothing left to do".to_owned()),
+            };
+            return col![
+                row![title, spacer(), icon(Icon::CHECK_CIRCLE).label()],
+                spacer(),
+                col![text(count).hero(), text(note).quiet()].tight(),
+                progress,
+            ]
+            .into();
+        }
+        let lines = left.iter().chain(&done).map(|(index, task)| {
             item(&task.text)
                 .mark(Mark::Checkbox(task.done))
                 .dim_if(task.done)
-                .press(Msg::Toggle(index))
+                .press(Msg::Toggle(*index))
         });
-        let lines = list(lines, "Nothing to do");
+        let lines = list(lines, "Nothing to do yet");
+        let lines = if tasks.is_empty() {
+            lines
+        } else {
+            lines.snug()
+        };
         let add = field("Add a task", Msg::Add);
         if !size.is_tall() {
-            return col![lines.grow(), add].into();
+            return col![lines, spacer(), add].into();
         }
-        let corner = if left < tasks.len() {
-            text("Clear done").quiet().press(Msg::Clear)
+        let corner = if done.is_empty() {
+            text(format!("{} left", left.len())).quiet().into_part()
         } else {
-            text(left).quiet().into_part()
+            let clear = text(format!("Clear {} done", done.len()));
+            clear.quiet().press(Msg::Clear)
         };
+        if tasks.is_empty() {
+            return col![title, lines, add].into();
+        }
         col![
-            row![text(&self.title).label(), spacer(), corner],
-            lines.grow(),
+            row![title, spacer(), corner],
+            progress,
+            lines,
             add,
+            spacer()
         ]
         .into()
     }

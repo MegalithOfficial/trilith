@@ -10,3 +10,9 @@ sizes = ["4x2", "2x2"]
 
 [permissions]
 system = ["processor", "graphics", "memory"]
+
+[settings.shown]
+label = "Show"
+note = "In the small size, which has room for one."
+default = "Processor"
+choices = ["Processor", "Graphics", "Memory", "Swap"]

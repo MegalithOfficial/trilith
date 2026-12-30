@@ -31,15 +31,19 @@ impl Widget for Servers {
     }
 
     fn view(&self, servers: &Vec<Server>, size: Size) -> View<Msg> {
+        if servers.is_empty() {
+            let note = "Start a server and it shows up here";
+            return notice(Icon::HARD_DRIVES, "Nothing is listening", note);
+        }
         let lines = servers.iter().map(|server| {
             item(&server.program)
-                .value(server.port)
-                .fact(format!("{} MB", server.memory / 1_000_000))
+                .lead(server.port)
+                .value(format!("{} MB", server.memory / 1_000_000))
                 .press(Msg::Open(server.port))
         });
-        let lines = list(lines, "Nothing is listening");
+        let lines = list(lines, "");
         if !size.is_tall() {
-            return lines.into();
+            return col![spacer(), lines.snug(), spacer()].into();
         }
         col![
             row![
@@ -47,7 +51,7 @@ impl Widget for Servers {
                 spacer(),
                 text(servers.len()).quiet(),
             ],
-            lines.grow(),
+            lines,
         ]
         .into()
     }

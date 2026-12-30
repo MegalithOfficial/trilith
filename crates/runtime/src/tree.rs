@@ -86,6 +86,29 @@ fn take(nodes: &mut [Option<view::Node>], index: usize, depth: usize) -> Result<
                 .values
                 .iter_mut()
                 .for_each(|value| *value = number(*value));
+            chart.most = chart.most.map(|most| number(most).max(0.));
+            Vec::new()
+        }
+        Part::Steps(steps) => {
+            steps.count = steps.count.max(1);
+            steps.done = steps.done.min(steps.count);
+            Vec::new()
+        }
+        Part::Range(range) => {
+            range.start = part_of_one(range.start);
+            range.end = part_of_one(range.end).max(range.start);
+            range.point = range.point.map(part_of_one);
+            Vec::new()
+        }
+        Part::Shares(shares) => {
+            for share in shares {
+                share.value = part_of_one(share.value);
+            }
+            Vec::new()
+        }
+        Part::Verses(verses) => {
+            let lines = verses.lines.len() as u32;
+            verses.now = verses.now.filter(|now| *now < lines);
             Vec::new()
         }
         Part::Items(items) => {
@@ -99,7 +122,8 @@ fn take(nodes: &mut [Option<view::Node>], index: usize, depth: usize) -> Result<
             month.offset %= 7;
             Vec::new()
         }
-        Part::Heat(weeks) => {
+        Part::Heat(heat) => {
+            let weeks = &mut heat.weeks;
             weeks.truncate(60);
             weeks.iter_mut().for_each(|week| {
                 week.truncate(7);
@@ -155,7 +179,7 @@ mod tests {
                 children,
                 align: Align::Start,
                 spread: false,
-                tight: false,
+                spacing: view::Spacing::Normal,
             }),
             grow: false,
             press: None,

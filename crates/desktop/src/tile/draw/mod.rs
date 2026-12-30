@@ -1,26 +1,33 @@
 mod charts;
 mod items;
+mod number;
+mod room;
 mod shapes;
+mod steps;
 mod text;
 mod turn;
+mod verses;
 
 use crate::tile::{
     glow::{Glow, count},
+    past::Past,
     style::{Gauge, Style, Surroundings, Type},
 };
 use crate::{tile::icons::Icons, ui::assets};
 use gpui::{
-    AnimationExt as _, AnyElement, App, Bounds, BoxShadow, ElementId, FontWeight, HighlightStyle,
-    Hsla, Image, ImageFormat, PathBuilder, Pixels, Point, SharedString, SpringAnimation,
-    StyledText, Svg, TextRun, Window, canvas, div, font, img, linear_color_stop, linear_gradient,
-    point, prelude::*, px, relative, svg,
+    AnimationExt as _, AnyElement, App, Bounds, BoxShadow, Corners, ElementId, Font, FontWeight,
+    HighlightStyle, Hsla, Image, ImageFormat, LineCap, PathBuilder, PathStyle, Pixels, Point,
+    ShapedLine, SharedString, Size, SpringAnimation, StrokeOptions, StyledText, Svg, TextAlign,
+    TextRun, Window, canvas, div, font, img, linear_color_stop, linear_gradient, point, prelude::*,
+    px, relative, size, svg,
 };
 use shapes::*;
 use std::{rc::Rc, sync::Arc};
 use trilith_icons::Weight;
 use trilith_runtime::view::{
-    Align, Amount, Button, Chart, ChartKind, Drawing, Form, Item, Items, Mark, Message, Month,
-    Paint, Part, Role, Sky, Tab, Text, Tone,
+    self, Align, Amount, Button, Chart, ChartKind, Drawing, Form, Group, Heat, Item, Items, Mark,
+    Message, Month, Paint, Part, Range, Role, Sky, Spacing, Steps, StepsKind, Tab, Text, Tone,
+    Verses,
 };
 use trilith_runtime::{Node, Tree};
 use turn::Passing;
@@ -38,10 +45,14 @@ pub struct Draw<'a> {
     pub picture: &'a dyn Fn(u64) -> Option<Arc<Vec<u8>>>,
     pub icons: &'a Icons,
     pub glow: &'a Glow,
+    pub past: &'a Past,
     pub field: Option<AnyElement>,
     pub next: usize,
     pub grows: bool,
-    pub beside: f32,
+    /// Until the pointer comes, GPUI takes it to be in the upper left corner.
+    pub hovered: bool,
+    /// The space for the part that is drawn now.
+    pub room: Size<f32>,
     pub turn: Option<Turn<'a>>,
     pub passing: Option<Passing>,
 }
@@ -155,7 +166,9 @@ impl Draw<'_> {
         element
             .id(self.id("press"))
             .cursor_pointer()
-            .hover(|style| style.opacity(0.88))
+            .when(self.hovered, |element| {
+                element.hover(|style| style.opacity(0.88))
+            })
             .active(|style| style.opacity(0.7))
             .on_click(move |_, window, cx| press(message, window, cx))
             .into_any_element()
@@ -254,16 +267,24 @@ impl Draw<'_> {
                             pie.child(disc(level, fill, track))
                         }));
                     } else {
-                        below = Some(self.bar(level, fill));
+                        below = Some(self.bar(level, 8., fill));
                     }
                 }
-                Gauge::Line => below = Some(self.bar(level, fill)),
+                Gauge::Line => below = Some(self.bar(level, 8., fill)),
                 Gauge::Pixels => below = Some(self.pixels(level, self.width - look.padding * 2.)),
                 Gauge::Cells => {
                     below = Some(self.cells(level, self.width - look.padding * 2., fill));
                 }
             }
         }
+        let free = self.height - look.padding * 2.;
+        let below_height = match look.gauge {
+            _ if below.is_none() => 0.,
+            Gauge::Pixels => 20. * self.scale + look.gap,
+            Gauge::Cells => 12. * self.scale + look.gap,
+            _ => 8. * self.scale + look.gap,
+        };
+        self.room = size(self.width - look.padding * 2., free - below_height);
         let content = self.node(&tree.root, self.turn.map(|turn| turn.before), window);
         let mut inside = div()
             .relative()
@@ -301,8 +322,15 @@ impl Draw<'_> {
         let mut outer = div().flex().flex_col().min_w_0();
         if node.grow {
             outer = outer.flex_1().min_h_0();
-        } else if matches!(node.part, Part::Image(_)) {
+        } else if room::is_square(node) {
             outer = outer.h_full().flex_none().aspect_square();
+        }
+        if let Part::Items(_) = &node.part {
+            outer = outer.min_h_0();
+        }
+        if let Part::Image(view::Image { wide: true, .. }) = &node.part {
+            let over = px(-self.style.tile.padding);
+            outer = outer.mt(over).mx(over);
         }
         if let Some(passing) = self.passing
             && node.children.is_empty()
@@ -314,13 +342,6 @@ impl Draw<'_> {
     }
 
     fn part(&mut self, node: &Node, before: Option<&Node>, window: &mut Window) -> AnyElement {
-        let gap = |tight| {
-            px(if tight {
-                self.style.tile.tight
-            } else {
-                self.style.tile.gap
-            })
-        };
         match &node.part {
             Part::Row(group) => {
                 let mut row = div()
@@ -328,7 +349,7 @@ impl Draw<'_> {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .gap(gap(group.tight));
+                    .gap(px(self.gap(group)));
                 row = match group.align {
                     Align::Start => row.items_stretch(),
                     Align::Center => row.items_center(),
@@ -337,11 +358,8 @@ impl Draw<'_> {
                 if group.spread {
                     row = row.justify_between();
                 }
-                let beside = self.beside;
-                self.beside = self.widths_beside_hero(node, gap(group.tight).into(), window);
-                let children = self.children(node, before, window);
-                self.beside = beside;
-                row.children(children).into_any_element()
+                row.children(self.children(node, before, window))
+                    .into_any_element()
             }
             Part::Column(group) => {
                 let mut column = div()
@@ -350,7 +368,7 @@ impl Draw<'_> {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .gap(gap(group.tight));
+                    .gap(px(self.gap(group)));
                 column = match group.align {
                     Align::Start => column.items_stretch(),
                     Align::Center => column.items_center(),
@@ -364,7 +382,13 @@ impl Draw<'_> {
                     .into_any_element()
             }
             Part::Stack(_) => {
-                let mut stack = div().relative().flex_1().w_full();
+                let mut stack = div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full();
                 for (index, child) in self.children(node, before, window).into_iter().enumerate() {
                     stack = if index == 0 {
                         stack.child(child)
@@ -377,7 +401,7 @@ impl Draw<'_> {
             Part::Grid(grid) => div()
                 .grid()
                 .grid_cols(grid.columns.into())
-                .gap(gap(false))
+                .gap(px(self.style.tile.gap))
                 .w_full()
                 .children(self.children(node, before, window))
                 .into_any_element(),
@@ -388,12 +412,17 @@ impl Draw<'_> {
                     Tone::Plain => self.ink(),
                     tone => self.fill(tone),
                 };
-                let text = self.style.text(symbol.role);
-                let room = self.height - 2. * self.style.tile.padding;
-                let size = (text.size * 1.25).min(room.max(1.));
-                self.icon(&symbol.icon, size, color).into_any_element()
+                let height = self.icon_height(symbol.role);
+                let size = (self.style.text(symbol.role).size * 1.25).min(self.room.height.max(1.));
+                div()
+                    .h(px(height.min(self.room.height)))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .child(self.icon(&symbol.icon, size, color))
+                    .into_any_element()
             }
-            Part::Image(image) => self.image(image.picture),
+            Part::Image(image) => self.image(image, window),
             Part::Button(button) => self.button(button),
             Part::Field(_) => self.text_field(),
             Part::Level(amount) => {
@@ -402,24 +431,31 @@ impl Draw<'_> {
                 let level = match self.style.item.level {
                     Gauge::Pixels => self.pixels(amount.value, width),
                     Gauge::Cells => self.cells(amount.value, width, fill),
-                    _ => self.bar(amount.value, fill),
+                    _ => self.bar(amount.value, 5., fill),
                 };
                 self.captioned(level, amount)
             }
             Part::Ring(amount) => {
                 let (fill, track) = (self.fill(amount.tone), self.track());
                 let scale = self.scale;
-                let ring = div().size(self.px(64.)).flex_none();
+                let ring = match node.grow {
+                    true => div().size_full().flex_1().min_h_0(),
+                    false => div().size(self.px(64.)).flex_none(),
+                };
                 let ring = self.animate(amount.value, ring, move |ring, level| {
-                    ring.child(arc(level, scale, fill, track))
+                    ring.child(steps::arc(level, scale, fill, track))
                 });
                 self.captioned(ring, amount)
             }
             Part::Chart(chart) => self.chart(chart),
+            Part::Steps(steps) => self.steps(steps),
+            Part::Range(range) => self.range(range),
+            Part::Shares(shares) => self.shares(shares),
+            Part::Verses(verses) => self.verses(verses),
             Part::Items(items) => self.items(items, window),
             Part::Tabs(tabs) => self.tabs(tabs, window),
             Part::Month(month) => self.month(month),
-            Part::Heat(weeks) => self.heat(weeks),
+            Part::Heat(heat) => self.heat(heat),
             Part::Sky((sky, night)) => {
                 let ink = self.ink();
                 div()
@@ -437,13 +473,18 @@ impl Draw<'_> {
         before: Option<&Node>,
         window: &mut Window,
     ) -> Vec<AnyElement> {
-        let children = node.children.iter().enumerate();
-        children
-            .map(|(index, child)| {
+        let whole = self.room;
+        let rooms = self.rooms(node, window);
+        let children = node.children.iter().zip(rooms).enumerate();
+        let children = children
+            .map(|(index, (child, room))| {
+                self.room = room;
                 let before = before.and_then(|before| before.children.get(index));
                 self.node(child, before, window)
             })
-            .collect()
+            .collect();
+        self.room = whole;
+        children
     }
 
     fn captioned(&self, part: AnyElement, amount: &Amount) -> AnyElement {
@@ -462,33 +503,66 @@ impl Draw<'_> {
             .into_any_element()
     }
 
-    fn image(&self, picture: Option<u64>) -> AnyElement {
-        let radius = px((self.style.tile.radius - 8. * self.scale).max(0.));
-        let bytes = picture.and_then(self.picture);
-        let frame = div()
-            .relative()
-            .size_full()
-            .min_h_0()
-            .rounded(radius)
-            .bg(self.track());
-        let Some(bytes) = bytes else {
-            return frame.into_any_element();
+    fn icon_height(&self, role: Role) -> f32 {
+        (self.style.text(role).size * 1.25).max(self.line_of(role))
+    }
+
+    fn field_height(&self) -> f32 {
+        self.style.item.height.max(36. * self.scale)
+    }
+
+    fn image(&mut self, image: &view::Image, window: &Window) -> AnyElement {
+        const RESTING: f32 = 0.035;
+        let look = &self.style.tile;
+        let corners = if image.wide {
+            Corners {
+                top_left: px(look.radius),
+                top_right: px(look.radius),
+                bottom_left: px(0.),
+                bottom_right: px(0.),
+            }
+        } else {
+            Corners::all(px((look.radius - look.padding).max(look.radius / 3.)))
         };
-        let format = match bytes.get(..4) {
-            Some([0x89, b'P', ..]) => ImageFormat::Png,
-            Some([b'R', b'I', b'F', b'F']) => ImageFormat::Webp,
-            _ => ImageFormat::Jpeg,
+        let round = move |mut element: gpui::Div| {
+            element.style().corner_radii = gpui::CornersRefinement {
+                top_left: Some(corners.top_left.into()),
+                top_right: Some(corners.top_right.into()),
+                bottom_left: Some(corners.bottom_left.into()),
+                bottom_right: Some(corners.bottom_right.into()),
+            };
+            element
         };
-        frame
-            .child(
-                // Out of the flow, where its own size would stretch the row.
-                img(Arc::new(Image::from_bytes(format, bytes.to_vec())))
-                    .absolute()
-                    .size_full()
-                    .rounded(radius)
-                    .object_fit(gpui::ObjectFit::Cover),
-            )
-            .into_any_element()
+        let layer = |picture: Option<u64>, light: f32| {
+            let bytes = picture.and_then(self.picture)?;
+            let format = match bytes.get(..4) {
+                Some([0x89, b'P', ..]) => ImageFormat::Png,
+                Some([b'R', b'I', b'F', b'F']) => ImageFormat::Webp,
+                _ => ImageFormat::Jpeg,
+            };
+            // Out of the flow, where its own size would stretch the row.
+            let picture = img(Arc::new(Image::from_bytes(format, bytes.to_vec())))
+                .absolute()
+                .size_full()
+                .rounded_tl(corners.top_left)
+                .rounded_tr(corners.top_right)
+                .rounded_bl(corners.bottom_left)
+                .rounded_br(corners.bottom_right)
+                .opacity(light)
+                .object_fit(gpui::ObjectFit::Cover);
+            Some(picture)
+        };
+        self.next += 1;
+        let before = self.past.picture(self.next, image.picture, window);
+        let share = before.map_or(1., |(_, share)| share);
+        let before = before.and_then(|(picture, _)| layer(picture, 1.));
+        let layers = before.into_iter().chain(layer(image.picture, share));
+        let frame = round(div().relative().size_full().min_h_0().bg(self.track()));
+        let frame = frame.children(layers.collect::<Vec<_>>());
+        let rests = if image.rests { 1. } else { 0. };
+        self.animate(rests, div().size_full().min_h_0(), move |space, rests| {
+            space.p(relative(rests * RESTING)).child(frame)
+        })
     }
 
     fn button(&mut self, button: &Button) -> AnyElement {
@@ -512,7 +586,12 @@ impl Draw<'_> {
                 let size = 18. * self.scale;
                 element.child(self.icon(name, size, color))
             }
-            None => element.px(self.px(12.)).child(button.label.clone()),
+            None => {
+                let kind = self.style.text(Role::Label);
+                self.typed(element, kind)
+                    .px(self.px(14.))
+                    .child(button.label.clone())
+            }
         };
         self.pressable(element, Some(button.press))
     }

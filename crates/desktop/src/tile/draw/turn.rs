@@ -80,7 +80,7 @@ impl Draw<'_> {
     }
 
     pub(super) fn text_field(&mut self) -> AnyElement {
-        let height = self.style.item.height.max(36. * self.scale);
+        let height = self.field_height();
         let radius = px(self.style.item.radius);
         let well = self.well();
         let field = div()

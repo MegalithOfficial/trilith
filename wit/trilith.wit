@@ -26,6 +26,10 @@ interface view {
 
   enum align { start, center, end }
 
+  /// How far apart the children of a group are: `tight` for the parts of one
+  /// thing, `loose` for a picture and the text next to it.
+  enum spacing { normal, tight, loose }
+
   /// The name of a built-in icon, such as `cloud-rain`, or a file the widget
   /// brings along, such as `icons/leaf.svg`. The style decides how thick the
   /// lines of a built-in one are. A question mark stands in for unknown ones.
@@ -46,16 +50,21 @@ interface view {
     align: align,
     /// Push the children apart to fill the space.
     spread: bool,
-    /// Keep the children close, as parts of one thing.
-    tight: bool,
+    spacing: spacing,
   }
 
   record grid { children: list<u32>, columns: u8 }
 
+  /// Without an icon it shows its label.
   record button { icon: option<icon>, label: string, active: bool, press: message }
 
   /// A text field. Submitting sends `submit` along with the text.
-  record field { placeholder: string, submit: message }
+  record field {
+    placeholder: string,
+    submit: message,
+    /// Send it after every letter too, and keep the text.
+    live: bool,
+  }
 
   /// An amount from 0 to 1.
   record amount { value: f32, tone: tone, caption: string }
@@ -67,17 +76,51 @@ interface view {
     /// Below the values, evenly spread. May be fewer than the values.
     labels: list<string>,
     marked: option<u32>,
+    /// What a full bar stands for. Without it, the highest value.
+    most: option<f32>,
   }
 
+  /// Equal steps of which some are done, such as the hours of a day.
+  enum steps-kind {
+    /// Thin lines next to each other.
+    ruler,
+    /// The same around a circle that fills its space.
+    dial,
+    /// Long blocks that fill the width.
+    blocks,
+    dots,
+  }
+  record steps {
+    kind: steps-kind,
+    count: u8,
+    done: u8,
+    /// The one that stands out.
+    now: option<u8>,
+  }
+
+  /// A stretch of a scale from 0 to 1, with a point on it.
+  record range { start: f32, end: f32, point: option<f32> }
+
+  /// Lines of a text that are read one after another, such as lyrics. The one at
+  /// `now` stands out, and they move on with it. U+0001 and U+0002 work as in
+  /// `text`.
+  record verses { lines: list<string>, now: option<u32> }
+
   variant mark { none, good, bad, busy, checkbox(bool) }
+
+  record fact { text: string, tone: tone }
 
   /// A line in a list.
   record item {
     mark: mark,
+    /// Comes first and stands out, such as a port or a time.
+    lead: string,
     text: string,
+    /// Below the text. If one line of a list has a note, all are taller.
+    note: string,
     value: string,
     /// Smaller facts, dropped when there is no room.
-    facts: list<string>,
+    facts: list<fact>,
     level: option<f32>,
     tone: tone,
     dim: bool,
@@ -89,10 +132,26 @@ interface view {
 
   record tab { name: string, count: option<u32>, selected: bool, press: message }
 
-  /// Weeks start on Monday; `offset` is the number of cells before the 1st.
+  /// Weeks start on Monday; `offset` is the number of cells before the 1st. In
+  /// a month that is over `today` comes after the last day, and it is 0 in one
+  /// that is still to come.
   record month { today: u8, days: u8, offset: u8 }
 
-  record image { picture: option<picture>, label: string }
+  /// Weeks of seven days, each from 0 to 4. The last day is today.
+  record heat {
+    weeks: list<list<u8>>,
+    /// What to say about each day when the pointer is on it.
+    notes: list<string>,
+  }
+
+  record image {
+    picture: option<picture>,
+    label: string,
+    /// Reach to the edges of the tile. Only for the first part of a view.
+    wide: bool,
+    /// Stand back a little, such as the cover of a paused song.
+    rests: bool,
+  }
 
   /// Shapes in a space of `width` by `height`, scaled to fit.
   record drawing { width: f32, height: f32, shapes: list<shape>, label: string }
@@ -126,13 +185,18 @@ interface view {
     button(button),
     field(field),
     level(amount),
+    /// As large as its space if it grows.
     ring(amount),
     chart(chart),
+    steps(steps),
+    range(range),
+    /// Parts of one whole next to each other, each as wide as its value.
+    shares(list<amount>),
+    verses(verses),
     items(items),
     tabs(list<tab>),
     month(month),
-    /// Weeks of seven days, each from 0 to 4.
-    heat(list<list<u8>>),
+    heat(heat),
     sky(tuple<sky, bool>),
     drawing(drawing),
   }

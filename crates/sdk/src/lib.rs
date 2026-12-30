@@ -62,9 +62,10 @@ pub const GB: u64 = 1_000_000_000;
 pub mod prelude {
     pub use crate::{
         Align, Cx, GB, Icon, IntoPart, Item, Mark, Paint, Part, Settings, Size, Sky, Source, Tone,
-        View, Widget, bar_chart, button, clock, col, column, drawing, field, figure, grid, heat,
-        http, icon, image, item, level, line_chart, list, media, month, notice, ring, row, sky,
-        source::types::*, spacer, stack, storage, system, tab, tabs, text, toggle,
+        View, Widget, bar_chart, blocks, button, clock, col, column, days, dial, dots, drawing,
+        field, figure, grid, heat, http, icon, image, item, level, line_chart, list, live_field,
+        main_button, media, middle, month, notice, range, ring, row, ruler, shares, sky,
+        source::types::*, spacer, stack, storage, system, tab, tabs, text, toggle, verses,
     };
     pub use anyhow::{self, Context as _, Result, bail};
     pub use serde::{Deserialize, Serialize};

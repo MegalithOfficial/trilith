@@ -101,43 +101,53 @@ impl Widget for Focus {
         let running = matches!(timer.phase, Phase::Running(_));
         let name = if timer.rest { "Break" } else { "Focus" };
         let time = format!("{}:{:02}", left / 60, left % 60);
-        let note = match (timer.phase, left) {
-            (Phase::Running(_), 0) => "Done".to_owned(),
-            (Phase::Paused(_), _) => "Paused".to_owned(),
-            _ => format!("of {} minutes", total / 60),
+        let started = timer.phase != Phase::Ready;
+        let ring = ring(left as f32 / total.max(1) as f32).tone(Tone::Active);
+        let clock = |note: &str| {
+            let note = text(note).quiet().align(Align::Center);
+            let words = col![text(time.clone()).hero().align(Align::Center), note].tight();
+            stack![ring.grow(), middle(words.align(Align::Center))].press(Msg::Toggle)
         };
-        let part = match timer.phase {
-            Phase::Ready => 0.,
-            _ => 1. - left as f32 / total.max(1) as f32,
-        };
-        let tone = if running { Tone::Active } else { Tone::Plain };
         if size.is_small() {
-            return figure(name, time, "", note)
-                .level(part)
-                .tone(tone)
-                .press(Msg::Toggle);
+            return clock(match timer.phase {
+                Phase::Running(_) => name,
+                Phase::Paused(_) => "Paused",
+                Phase::Ready => "Start",
+            })
+            .into();
         }
-        let rounds = match Self::rounds(data) {
+
+        let rounds = Self::rounds(data);
+        let said = match rounds {
             0 => "No rounds yet today".to_owned(),
             1 => "1 round today".to_owned(),
             rounds => format!("{rounds} rounds today"),
         };
-        let (shape, label) = if running {
-            (Icon::PAUSE, "Pause")
+        let done = rounds as usize;
+        let mut buttons = vec![if running {
+            main_button("Pause", Msg::Toggle)
         } else {
-            (Icon::PLAY, "Start")
-        };
-        col![
-            row![text(name).label(), spacer(), text(rounds).quiet()],
-            spacer(),
-            row![
-                text(time).hero().grow(),
-                button(Icon::ARROW_COUNTER_CLOCKWISE, "Start over", Msg::Reset),
-                button(shape, label, Msg::Toggle),
+            main_button("Start", Msg::Toggle)
+        }];
+        if started {
+            let reset = button(Icon::ARROW_COUNTER_CLOCKWISE, "Start over", Msg::Reset);
+            buttons.push(reset);
+        }
+        row![
+            clock(match timer.phase {
+                Phase::Running(_) => "left",
+                Phase::Paused(_) => "paused",
+                Phase::Ready => "ready",
+            }),
+            col![
+                col![text(name).label(), text(said).quiet()].tight(),
+                dots(done.clamp(6, 12), done),
+                spacer(),
+                row(buttons),
             ]
-            .align(Align::End),
-            level(part).tone(tone),
+            .grow(),
         ]
+        .loose()
         .into()
     }
 

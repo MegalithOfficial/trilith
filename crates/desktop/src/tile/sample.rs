@@ -6,7 +6,8 @@ use crate::config;
 use gpui::{AnyElement, Window, div, prelude::*, px};
 use trilith_runtime::manifest::Size;
 use trilith_runtime::view::{
-    Align, Chart, ChartKind, Group, Item, Items, Mark, Month, Part, Role, Symbol, Text, Tile, Tone,
+    Align, Chart, ChartKind, Group, Item, Items, Mark, Month, Part, Role, Spacing, Symbol, Text,
+    Tile, Tone,
 };
 use trilith_runtime::{Node, Tree};
 
@@ -57,7 +58,11 @@ fn group(align: Align, spread: bool, tight: bool) -> Group {
         children: Vec::new(),
         align,
         spread,
-        tight,
+        spacing: if tight {
+            Spacing::Tight
+        } else {
+            Spacing::Normal
+        },
     }
 }
 
@@ -82,7 +87,9 @@ fn items(items: Vec<Item>) -> Part {
 fn load(name: &str, level: f32) -> Item {
     Item {
         mark: Mark::None,
+        lead: String::new(),
         text: name.into(),
+        note: String::new(),
         value: format!("{:.0}%", level * 100.),
         facts: Vec::new(),
         level: Some(level),
@@ -198,6 +205,7 @@ fn root(index: usize) -> Node {
                     .to_vec(),
                     labels: Vec::new(),
                     marked: Some(10),
+                    most: None,
                 })),
             ],
         ),
@@ -274,11 +282,13 @@ pub fn one(
         picture: &|_| None,
         icons: &icons,
         glow: &Default::default(),
+        past: &Default::default(),
         field: None,
         // GPUI restarts an animation when its id changes.
         next: replays * 10_000,
         grows: replays > 0,
-        beside: 0.,
+        hovered: window.is_window_hovered(),
+        room: gpui::Size::default(),
         turn: None,
         passing: None,
     };

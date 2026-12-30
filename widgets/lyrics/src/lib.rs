@@ -167,39 +167,17 @@ impl Singer {
         }
     }
 
-    fn timed(&self, lyrics: &Lyrics, size: Size) -> Part<Msg> {
-        let letters = if size.is_wide() { 96 } else { 44 };
-        // The space between lines counts too.
-        let (rows, gap) = if size.is_tall() {
-            (12.6, 0.4)
-        } else {
-            (6., 0.)
-        };
+    fn timed(&self, lyrics: &Lyrics) -> Part<Msg> {
         let now = self.now();
-        let first = now.map_or(0, |now| {
-            now.saturating_sub(if size.is_tall() { 2 } else { 1 })
-        });
-        let mut left: f32 = rows;
-        let mut parts = Vec::new();
-        for (index, line) in lyrics.lines.iter().enumerate().skip(first) {
-            let needs = line.text.chars().count().div_ceil(letters).max(1) as f32 + gap;
-            if needs > left {
-                break;
-            }
-            left -= needs;
+        let lines = lyrics.lines.iter().enumerate().map(|(index, line)| {
             let sung = if now == Some(index) {
                 self.sung(line)
             } else {
                 Sung::default()
             };
-            parts.push(
-                text(&line.text)
-                    .light_up(sung.until, sung.word, sung.milliseconds)
-                    .into_part(),
-            );
-        }
-        let lines = column(parts);
-        if size.is_tall() { lines } else { lines.tight() }
+            text(&line.text).light_up(sung.until, sung.word, sung.milliseconds)
+        });
+        verses(lines, now)
     }
 
     fn untimed(&self, lyrics: &Lyrics) -> Part<Msg> {
@@ -273,23 +251,26 @@ impl Widget for Singer {
 
     fn view(&self, track: &Option<Track>, size: Size) -> View<Msg> {
         let Some(track) = track else {
-            return notice("Nothing is playing", "Start a song in any player.");
+            let note = "Start a song in any player";
+            return notice(Icon::MUSIC_NOTE, "Nothing is playing", note);
         };
         let Words::Found(lyrics) = &self.words else {
-            return notice(&track.title, self.note());
+            return notice(Icon::MUSIC_NOTE, &track.title, self.note());
         };
         let words = match lyrics.sync {
             Sync::None => self.untimed(lyrics),
-            _ => self.timed(lyrics, size),
+            _ => self.timed(lyrics),
         };
         if !size.is_tall() {
             return words.into();
         }
-        col![
-            col![text(&track.title).label(), text(&track.artist).quiet()].tight(),
-            words.grow(),
-        ]
-        .into()
+        let names = col![text(&track.title).label(), text(&track.artist).quiet()].tight();
+        let cover = image(track.cover, format!("Cover of {}", track.title));
+        if size.is_wide() {
+            let cover = cover.rest_if(!track.playing);
+            return row![cover, col![names, words].grow()].loose().into();
+        }
+        col![row![cover, names.grow()], words].into()
     }
 
     fn facts(&self, track: &Option<Track>) -> impl Serialize {

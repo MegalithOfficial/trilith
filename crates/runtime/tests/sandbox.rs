@@ -131,7 +131,11 @@ fn a_disk_widget_shows_this_disk() {
         panic!("it stopped")
     };
     assert_eq!(texts(&tree)[0], "Disk");
-    assert!(tree.tile.level.unwrap() > 0.);
+    let shares = tree.root.walk().find_map(|node| match &node.part {
+        Part::Shares(shares) => Some(shares),
+        _ => None,
+    });
+    assert!(shares.unwrap()[0].value > 0.);
 }
 
 #[test]

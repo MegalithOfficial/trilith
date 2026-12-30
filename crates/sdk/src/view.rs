@@ -61,7 +61,7 @@ pub struct Part<M> {
     kind: Kind<M>,
     align: Align,
     spread: bool,
-    tight: bool,
+    spacing: wire::Spacing,
     grow: bool,
     press: Option<M>,
 }
@@ -72,7 +72,7 @@ impl<M: Clone + 'static> Part<M> {
             kind,
             align: Align::Start,
             spread: false,
-            tight: false,
+            spacing: wire::Spacing::Normal,
             grow: false,
             press: None,
         }
@@ -92,6 +92,12 @@ impl<M: Clone + 'static> Part<M> {
         self
     }
 
+    /// Takes only the space it needs, for a list with something right below it.
+    pub fn snug(mut self) -> Self {
+        self.grow = false;
+        self
+    }
+
     /// Lines the children up across the group's direction.
     pub fn align(mut self, align: Align) -> Self {
         self.align = align;
@@ -106,7 +112,14 @@ impl<M: Clone + 'static> Part<M> {
 
     /// Keeps the children close, as parts of one thing.
     pub fn tight(mut self) -> Self {
-        self.tight = true;
+        self.spacing = wire::Spacing::Tight;
+        self
+    }
+
+    /// Keeps the children further apart than usual, such as a picture and the
+    /// text next to it.
+    pub fn loose(mut self) -> Self {
+        self.spacing = wire::Spacing::Loose;
         self
     }
 
@@ -139,7 +152,7 @@ impl<M: Clone + 'static> Part<M> {
                     .collect(),
                 align: self.align,
                 spread: self.spread,
-                tight: self.tight,
+                spacing: self.spacing,
             }),
         };
         nodes[index].part = part;
@@ -343,6 +356,11 @@ impl Symbol {
         self
     }
 
+    pub fn label(mut self) -> Self {
+        self.0.role = wire::Role::Label;
+        self
+    }
+
     pub fn quiet(mut self) -> Self {
         self.0.role = wire::Role::Quiet;
         self
@@ -354,12 +372,32 @@ impl Symbol {
     }
 }
 
+pub struct Image(wire::Image);
+
 /// A picture the runtime holds. `None` shows a stand-in.
-pub fn image<M: Clone + 'static>(picture: Option<u64>, label: impl Into<String>) -> Part<M> {
-    Part::leaf(wire::Part::Image(wire::Image {
+pub fn image(picture: Option<u64>, label: impl Into<String>) -> Image {
+    Image(wire::Image {
         picture,
         label: label.into(),
-    }))
+        wide: false,
+        rests: false,
+    })
+}
+
+builder!(Image, |image| wire::Part::Image(image.0));
+
+impl Image {
+    /// Reaches to the edges of the widget. Only for the first part of a view.
+    pub fn wide(mut self) -> Self {
+        self.0.wide = true;
+        self
+    }
+
+    /// Makes it stand back a little, such as the cover of a paused song.
+    pub fn rest_if(mut self, rests: bool) -> Self {
+        self.0.rests = rests;
+        self
+    }
 }
 
 /// The label is shown when there is room, and read aloud when there isn't.
@@ -367,7 +405,7 @@ pub fn button<M: Clone + 'static>(icon: Icon, label: impl Into<String>, message:
     toggle(icon, label, false, message)
 }
 
-/// A button for something that is on or off.
+/// A button for something that is on or off, or for the most important of a few.
 pub fn toggle<M: Clone + 'static>(
     icon: Icon,
     label: impl Into<String>,
@@ -375,9 +413,23 @@ pub fn toggle<M: Clone + 'static>(
     message: M,
 ) -> Part<M> {
     let label = label.into();
+    pressed(Some(icon), label, active, message)
+}
+
+/// The one thing to do here, in words.
+pub fn main_button<M: Clone + 'static>(label: impl Into<String>, message: M) -> Part<M> {
+    pressed(None, label.into(), true, message)
+}
+
+fn pressed<M: Clone + 'static>(
+    icon: Option<Icon>,
+    label: String,
+    active: bool,
+    message: M,
+) -> Part<M> {
     Part::lazy(move |handlers| {
         wire::Part::Button(wire::Button {
-            icon: Some(icon.name().into()),
+            icon: icon.map(|icon| icon.name().into()),
             label,
             active,
             press: handlers.press(message),
@@ -390,11 +442,27 @@ pub fn field<M: Clone + 'static>(
     placeholder: impl Into<String>,
     submit: impl Fn(String) -> M + 'static,
 ) -> Part<M> {
-    let placeholder = placeholder.into();
+    text_field(placeholder.into(), submit, false)
+}
+
+/// A field that sends its text after every letter, such as a search.
+pub fn live_field<M: Clone + 'static>(
+    placeholder: impl Into<String>,
+    change: impl Fn(String) -> M + 'static,
+) -> Part<M> {
+    text_field(placeholder.into(), change, true)
+}
+
+fn text_field<M: Clone + 'static>(
+    placeholder: String,
+    submit: impl Fn(String) -> M + 'static,
+    live: bool,
+) -> Part<M> {
     Part::lazy(move |handlers| {
         wire::Part::Field(wire::Field {
             placeholder,
             submit: handlers.add(Handler::Submit(Rc::new(submit))),
+            live,
         })
     })
 }
@@ -413,7 +481,8 @@ pub fn level(value: f32) -> Level {
     )
 }
 
-/// An amount from 0 to 1, as a circle.
+/// An amount from 0 to 1, as a circle. It fills its space if it grows, and
+/// something else can go in it: `stack![ring(0.4), middle(icon(Icon::CPU))]`.
 pub fn ring(value: f32) -> Level {
     Level(level(value).0, true)
 }
@@ -448,6 +517,7 @@ fn chart(kind: wire::ChartKind, values: impl IntoIterator<Item = f32>) -> Chart 
         values: values.into_iter().collect(),
         labels: Vec::new(),
         marked: None,
+        most: None,
     })
 }
 
@@ -473,6 +543,93 @@ impl Chart {
         self.0.marked = Some(index as u32);
         self
     }
+
+    /// What a full bar stands for. Without it, the highest value fills one.
+    pub fn most(mut self, most: f32) -> Self {
+        self.0.most = Some(most);
+        self
+    }
+}
+
+pub struct Steps(wire::Steps);
+
+fn steps(kind: wire::StepsKind, count: usize, done: usize) -> Steps {
+    Steps(wire::Steps {
+        kind,
+        count: count.min(255) as u8,
+        done: done.min(255) as u8,
+        now: None,
+    })
+}
+
+/// Thin lines next to each other, up to `done` of them clear.
+pub fn ruler(count: usize, done: usize) -> Steps {
+    steps(wire::StepsKind::Ruler, count, done)
+}
+
+/// A [`ruler`] around a circle, with space for something in it.
+pub fn dial(count: usize, done: usize) -> Steps {
+    steps(wire::StepsKind::Dial, count, done)
+}
+
+/// Blocks that fill the width, such as one for each task.
+pub fn blocks(count: usize, done: usize) -> Steps {
+    steps(wire::StepsKind::Blocks, count, done)
+}
+
+pub fn dots(count: usize, done: usize) -> Steps {
+    steps(wire::StepsKind::Dots, count, done)
+}
+
+builder!(Steps, |steps| wire::Part::Steps(steps.0));
+
+impl Steps {
+    /// Makes one of them stand out.
+    pub fn mark(mut self, index: usize) -> Self {
+        self.0.now = Some(index.min(255) as u8);
+        self
+    }
+}
+
+pub struct Range(wire::Range);
+
+/// A stretch of a scale from 0 to 1, such as the coldest to the warmest hour of
+/// a day.
+pub fn range(start: f32, end: f32) -> Range {
+    Range(wire::Range {
+        start,
+        end,
+        point: None,
+    })
+}
+
+builder!(Range, |range| wire::Part::Range(range.0));
+
+impl Range {
+    pub fn point(mut self, at: f32) -> Self {
+        self.0.point = Some(at);
+        self
+    }
+}
+
+/// Parts of one whole next to each other. `Tone::Active` is for the one that
+/// the number above them is about.
+pub fn shares<M: Clone + 'static>(shares: impl IntoIterator<Item = (f32, Tone)>) -> Part<M> {
+    let share = |(value, tone)| level(value).tone(tone).0;
+    Part::leaf(wire::Part::Shares(shares.into_iter().map(share).collect()))
+}
+
+/// Lines that are read one after another, such as lyrics. They move on with the
+/// one at `now`.
+pub fn verses<M: Clone + 'static>(
+    lines: impl IntoIterator<Item = Text>,
+    now: Option<usize>,
+) -> Part<M> {
+    Part::leaf(wire::Part::Verses(wire::Verses {
+        lines: lines.into_iter().map(|line| line.0.content).collect(),
+        now: now.map(|now| now as u32),
+    }))
+    .grow()
 }
 
 /// A line in a [`list`].
@@ -485,7 +642,9 @@ pub fn item<M>(text: impl Into<String>) -> Item<M> {
     Item {
         item: wire::Item {
             mark: Mark::None,
+            lead: String::new(),
             text: text.into(),
+            note: String::new(),
             value: String::new(),
             facts: Vec::new(),
             level: None,
@@ -503,9 +662,31 @@ impl<M> Item<M> {
         self
     }
 
+    /// Comes first and stands out, such as a port or a time.
+    pub fn lead(mut self, lead: impl ToString) -> Self {
+        self.item.lead = lead.to_string();
+        self
+    }
+
+    /// A second line below the text.
+    pub fn note(mut self, note: impl ToString) -> Self {
+        self.item.note = note.to_string();
+        self
+    }
+
     /// A smaller fact, dropped when there is no room.
-    pub fn fact(mut self, fact: impl ToString) -> Self {
-        self.item.facts.push(fact.to_string());
+    pub fn fact(self, fact: impl ToString) -> Self {
+        self.with_fact(fact, Tone::Plain)
+    }
+
+    /// A fact that is new to whoever looks at it.
+    pub fn news(self, fact: impl ToString) -> Self {
+        self.with_fact(fact, Tone::Active)
+    }
+
+    fn with_fact(mut self, fact: impl ToString, tone: Tone) -> Self {
+        let text = fact.to_string();
+        self.item.facts.push(wire::Fact { text, tone });
         self
     }
 
@@ -604,17 +785,39 @@ pub fn tabs<M: Clone + 'static>(tabs: impl IntoIterator<Item = Tab<M>>) -> Part<
 /// The month `now` is in, with today marked.
 pub fn month<M: Clone + 'static>(now: &crate::source::types::Moment) -> Part<M> {
     let offset = (i32::from(now.weekday) - (i32::from(now.day) - 1)).rem_euclid(7);
+    days(now.day, now.days_in_month, offset as u8)
+}
+
+/// Any month. `offset` is how many days of its first week belong to the one
+/// before. `today` is 0 if it is still to come, and after the last day if it is
+/// over.
+pub fn days<M: Clone + 'static>(today: u8, days: u8, offset: u8) -> Part<M> {
     Part::leaf(wire::Part::Month(wire::Month {
-        today: now.day,
-        days: now.days_in_month,
-        offset: offset as u8,
+        today,
+        days,
+        offset,
     }))
     .grow()
 }
 
-/// Weeks of seven days, each from 0 to 4.
-pub fn heat<M: Clone + 'static>(weeks: Vec<Vec<u8>>) -> Part<M> {
-    Part::leaf(wire::Part::Heat(weeks)).grow()
+pub struct Heat(wire::Heat);
+
+/// Weeks of seven days, each from 0 to 4. The last one is today.
+pub fn heat(weeks: Vec<Vec<u8>>) -> Heat {
+    Heat(wire::Heat {
+        weeks,
+        notes: Vec::new(),
+    })
+}
+
+builder!(Heat, |heat| wire::Part::Heat(heat.0));
+
+impl Heat {
+    /// What to say about each day when the pointer is on it.
+    pub fn notes(mut self, notes: impl IntoIterator<Item = String>) -> Self {
+        self.0.notes = notes.into_iter().collect();
+        self
+    }
 }
 
 pub fn sky<M: Clone + 'static>(sky: Sky, night: bool) -> Part<M> {
@@ -764,7 +967,20 @@ pub fn figure<M: Clone + 'static>(
     .into()
 }
 
+/// In the middle of the space there is, such as in a [`ring`].
+pub fn middle<M: Clone + 'static>(part: impl IntoPart<M>) -> Part<M> {
+    col![spacer(), part, spacer()].align(Align::Center).grow()
+}
+
 /// Nothing to show yet, and what to do about it.
-pub fn notice<M: Clone + 'static>(title: impl ToString, body: impl ToString) -> View<M> {
-    col![text(title).title(), text(body).quiet()].tight().into()
+pub fn notice<M: Clone + 'static>(
+    icon: Icon,
+    title: impl ToString,
+    body: impl ToString,
+) -> View<M> {
+    let words = col![
+        text(title).label().align(Align::Center),
+        text(body).quiet().align(Align::Center),
+    ];
+    middle(col![self::icon(icon).title(), words.tight()].align(Align::Center)).into()
 }
