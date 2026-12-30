@@ -28,8 +28,8 @@ use crate::{
 use anyhow::{Context as _, Result};
 use async_channel::Receiver;
 use gpui::{
-    AnyWindowHandle, App, Bounds, ClipboardItem, Entity, Global, SystemNotification,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
+    AnyWindowHandle, App, Bounds, ClipboardItem, Entity, Global, Pixels, SystemNotification,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
     layer_shell::*, point, prelude::*, px, size,
 };
 use notify::Watcher;
@@ -320,6 +320,33 @@ fn add(index: usize, slot: &Slot, cx: &mut App) -> Result<()> {
     Ok(())
 }
 
+/// How far a window reaches past its widget to fit the shadow: never into the
+/// next widget.
+const ROOM: f32 = config::GAP;
+
+fn shade_room(slot: &Slot, style: &Style) -> f32 {
+    let look = &style.tile;
+    let casts = look.shadow.is_some() && !look.blur && slot.design.is_none();
+    if casts && x11::get().is_none() {
+        ROOM
+    } else {
+        0.
+    }
+}
+
+fn with_room(size_: Size, room: f32) -> gpui::Size<Pixels> {
+    let length = |length: f32| px(length + 2. * room);
+    size(length(config::width(size_)), length(config::height(size_)))
+}
+
+/// Clicks on the shadow go to the desktop.
+fn catch_only(size_: Size, room: f32, window: &Window) {
+    if room > 0. {
+        let tile = Bounds::new(point(px(room), px(room)), with_room(size_, 0.));
+        window.set_input_region(Some(&[tile]));
+    }
+}
+
 pub fn open_window(slot: &Slot, cx: &mut App) {
     if cx.global::<Desk>().arranging.is_some() {
         return;
@@ -334,6 +361,8 @@ pub fn open_window(slot: &Slot, cx: &mut App) {
         close(before, cx);
         return;
     };
+    let room = shade_room(slot, &tile.read(cx).style);
+    tile.update(cx, |tile, _| tile.room = room);
     let on_x11 = x11::get().map(|x11| {
         let area = Area::new((slot.x, slot.y), size_, screen.size());
         let area = area.shifted(screen.origin());
@@ -353,16 +382,11 @@ pub fn open_window(slot: &Slot, cx: &mut App) {
     } else {
         Anchor::TOP
     };
-    let (x, y) = (px(margin(slot.x)), px(margin(slot.y)));
+    let (x, y) = (px(margin(slot.x) - room), px(margin(slot.y) - room));
     let options = WindowOptions {
         titlebar: None,
         window_bounds: Some(WindowBounds::Windowed(on_x11.map_or_else(
-            || {
-                Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(config::width(size_)), px(config::height(size_))),
-                )
-            },
+            || Bounds::new(point(px(0.), px(0.)), with_room(size_, room)),
             |(_, bounds)| bounds,
         ))),
         app_id: Some("dev.megalith.Trilith".into()),
@@ -396,12 +420,17 @@ pub fn open_window(slot: &Slot, cx: &mut App) {
         if let Some((x11, bounds)) = on_x11 {
             x11.settle(window, Role::Widget, bounds);
         }
+        catch_only(size_, room, window);
         shown
     });
     let instance = slot.instance.clone();
     cx.spawn(async move |cx| {
         let opened = opened.await;
         cx.update(|cx| {
+            // The compositor disconnects us if a menu outlives the window below it.
+            if before.is_some() {
+                close_menu(cx);
+            }
             close(before, cx);
             let window = match opened {
                 Ok(window) => window,
@@ -479,11 +508,19 @@ fn change(before: &Slot, slot: &Slot, restyle: bool, cx: &mut App) -> Result<()>
     let moved = (&before.screen, before.x, before.y) != (&slot.screen, slot.x, slot.y);
     /* Layer shell windows are anchored to their edge. X11 windows have to be
     moved when their size changes. */
-    if moved || (resized && x11::get().is_some()) {
+    let desk = cx.global::<Desk>();
+    let now = desk.open.get(&slot.instance).map(|open| {
+        let tile = open.tile.read(cx);
+        (tile.room, shade_room(slot, &tile.style))
+    });
+    let reshaped = now.is_some_and(|(before, now)| before != now);
+    if moved || reshaped || (resized && x11::get().is_some()) {
         open_window(slot, cx);
     } else if resized && let Some(window) = window {
-        let size = size(px(config::width(size_)), px(config::height(size_)));
-        let _ = window.update(cx, |_, window, _| window.resize(size));
+        let _ = window.update(cx, |tile, window, _| {
+            window.resize(with_room(size_, tile.room));
+            catch_only(size_, tile.room, window);
+        });
     }
     Ok(())
 }

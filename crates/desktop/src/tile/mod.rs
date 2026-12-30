@@ -54,6 +54,8 @@ pub struct Tile {
     mark: Option<Mark>,
     /// Whether nobody can see it.
     rests: bool,
+    /// Around it in its own window, for the shadow.
+    pub room: f32,
 }
 
 impl Tile {
@@ -83,6 +85,7 @@ impl Tile {
             glow: Rc::default(),
             mark: None,
             rests: false,
+            room: 0.,
         }
     }
 
@@ -196,14 +199,19 @@ impl Render for Tile {
         let Some(instance) = alone else {
             return content;
         };
-        div()
+        let tile = div()
+            .relative()
             .size_full()
             .on_mouse_down(MouseButton::Left, |_, _, cx| desk::close_menu(cx))
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 menu::open(&instance, event.position, window, cx);
             })
             .child(content)
-            .children(self.mark.map(|mark| self.ring(mark, window)))
+            .children(self.mark.map(|mark| self.ring(mark, window)));
+        div()
+            .size_full()
+            .p(px(self.room))
+            .child(tile)
             .into_any_element()
     }
 }

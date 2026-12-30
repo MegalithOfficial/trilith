@@ -9,9 +9,10 @@ use crate::tile::{
 };
 use crate::{tile::icons::Icons, ui::assets};
 use gpui::{
-    AnimationExt as _, AnyElement, App, Bounds, ElementId, FontWeight, HighlightStyle, Hsla, Image,
-    ImageFormat, PathBuilder, Pixels, Point, SharedString, SpringAnimation, StyledText, Svg,
-    TextRun, Window, canvas, div, font, img, point, prelude::*, px, relative, svg,
+    AnimationExt as _, AnyElement, App, Bounds, BoxShadow, ElementId, FontWeight, HighlightStyle,
+    Hsla, Image, ImageFormat, PathBuilder, Pixels, Point, SharedString, SpringAnimation,
+    StyledText, Svg, TextRun, Window, canvas, div, font, img, linear_color_stop, linear_gradient,
+    point, prelude::*, px, relative, svg,
 };
 use shapes::*;
 use std::{rc::Rc, sync::Arc};
@@ -186,8 +187,36 @@ impl Draw<'_> {
             .font_family(style.font.clone())
             .text_color(self.ink());
         if let Some(back) = look.back {
-            tile = tile.bg(back.on(&self.around));
+            let back = back.on(&self.around);
+            let fade = look.fade.map_or(back, |fade| fade.on(&self.around));
+            tile = tile.bg(linear_gradient(
+                170.,
+                linear_color_stop(back, 0.),
+                linear_color_stop(fade, 1.),
+            ));
         }
+        let shade = |down: f32, blur: f32, color: Hsla| {
+            BoxShadow::new(px(0.), self.px(down), color).blur_radius(self.px(blur))
+        };
+        if let Some(shadow) = look.shadow.filter(|_| !look.blur) {
+            let shadow = shadow.on(&self.around);
+            // Together they stay within `desk::ROOM`.
+            tile = tile.shadow(vec![
+                shade(3., 5., shadow),
+                shade(1., 2., shadow.opacity(0.5)),
+            ]);
+        }
+        let shine = look.shine.map(|shine| {
+            let shine = shine.on(&self.around);
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(look.radius))
+                .shadow(vec![
+                    shade(1., 1., shine).inset(),
+                    shade(8., 22., shine.opacity(0.35)).inset(),
+                ])
+        });
         let mut below = None;
         if let Some(level) = tree.tile.level {
             let fill = self.fill(tree.tile.tone);
@@ -245,7 +274,7 @@ impl Draw<'_> {
         if let Some(below) = below {
             inside = inside.child(below);
         }
-        tile = tile.child(inside);
+        tile = tile.child(inside).children(shine);
         if let Some(border) = look.border {
             tile = tile.child(
                 div()

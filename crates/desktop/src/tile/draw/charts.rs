@@ -190,6 +190,8 @@ impl Draw<'_> {
 
     pub(super) fn heat(&self, weeks: &[Vec<u8>]) -> AnyElement {
         let ink = self.ink();
+        let heat = self.style.colors.heat;
+        let heat = heat.map_or(ink, |heat| heat.on(&self.around));
         let radius = px(self.style.item.radius.min(3. * self.scale));
         div()
             .flex()
@@ -207,7 +209,7 @@ impl Draw<'_> {
                         div()
                             .h(self.px(11.))
                             .rounded(radius)
-                            .bg(ink.alpha(strength))
+                            .bg(if day == 0 { ink } else { heat }.alpha(strength))
                     }))
             }))
             .into_any_element()

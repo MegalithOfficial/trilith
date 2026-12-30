@@ -106,6 +106,8 @@ pub struct Colors {
     pub warning: Color,
     pub fill: Color,
     pub track: Color,
+    /// For busy days; the ink when absent.
+    pub heat: Option<Color>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
@@ -123,6 +125,12 @@ pub enum Gauge {
 #[serde(deny_unknown_fields)]
 pub struct Tile {
     pub back: Option<Color>,
+    /// What `back` turns into towards the bottom.
+    pub fade: Option<Color>,
+    /// Light on the upper edge.
+    pub shine: Option<Color>,
+    /// Falls on the desktop, so it isn't drawn for tiles that blur it.
+    pub shadow: Option<Color>,
     pub border: Option<Color>,
     #[serde(default)]
     pub radius: f32,
