@@ -7,6 +7,8 @@ pub(super) struct Moving {
     pub(super) began: f64,
     /// How far the cycle had moved it, if it had one.
     pub(super) cycled: Option<[f32; 6]>,
+    /// Where it belongs without the pointer on it.
+    pub(super) home: [f32; 6],
 }
 
 pub(super) const STILL: [f32; 6] = [0.05, 0.05, 0.0002, 0.001, 0.004, 0.0005];
@@ -60,6 +62,18 @@ impl Moving {
             }),
             began,
             cycled: None,
+            home: values,
+        }
+    }
+
+    /// Without a name it may be another layer than before, which must not come
+    /// flying from there.
+    pub(super) fn settle(&mut self, home: [f32; 6], cycled: Option<[f32; 6]>) {
+        if self.home != home || self.cycled.is_some() != cycled.is_some() {
+            *self = Self {
+                cycled,
+                ..Self::at(home, self.began)
+            };
         }
     }
 

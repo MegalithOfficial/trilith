@@ -302,7 +302,7 @@ interface scene {
 
   record layer {
     /// A layer with the same name as before moves to its new pose. Without a
-    /// name its position in the list counts.
+    /// name it is just there, and only moves for the pointer or a cycle.
     name: string,
     /// The number of an earlier group in the list. Its pose applies here too.
     parent: option<u32>,

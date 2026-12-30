@@ -153,11 +153,6 @@ impl Stage {
                 let from = layer.enter.as_ref().unwrap_or(&layer.pose);
                 Moving::at(numbers(from, layer), clock)
             });
-            if clock - moving.began < f64::from(motion.delay) / 1000. {
-                busy = true;
-            } else {
-                busy |= moving.step(target, motion, seconds);
-            }
             let cycled = layer.cycle.as_ref().map(|cycle| {
                 let (steps, phase) = ((cycle.phase / 1000.).floor(), cycle.phase % 1000.);
                 let time = clock / f64::from(cycle.seconds) + f64::from(phase);
@@ -184,6 +179,14 @@ impl Stage {
             });
             if is_new {
                 moving.cycled = cycled;
+                moving.home = numbers(&layer.pose, layer);
+            } else if layer.name.is_empty() {
+                moving.settle(numbers(&layer.pose, layer), cycled);
+            }
+            if clock - moving.began < f64::from(motion.delay) / 1000. {
+                busy = true;
+            } else {
+                busy |= moving.step(target, motion, seconds);
             }
             let by = moving.cycle(cycled);
             let values = std::array::from_fn(|index| moving.values[index].position + by[index]);
@@ -704,6 +707,26 @@ mod tests {
         assert_eq!(at(&layer, by), 20.);
         let by = layer.cycle(None);
         assert_eq!(at(&layer, by), 20.);
+    }
+
+    #[test]
+    fn layers_without_a_name_only_move_for_the_pointer() {
+        let motion = Motion {
+            stiffness: 170.,
+            damping: 26.,
+            delay: 0,
+        };
+        let (home, hover) = ([0., 0., 0., 1., 1., 1.], [9., 0., 0., 1., 1., 1.]);
+        let mut layer = moving(0.);
+        layer.settle(home, None);
+        assert!(layer.step(hover, motion, 0.02));
+        layer.settle(home, None);
+        assert!(layer.values[0].position > 0.);
+
+        let other = [200., 40., 0., 1., 1., 1.];
+        layer.settle(other, None);
+        assert!(!layer.step(other, motion, 0.02));
+        assert_eq!(layer.values[0].position, 200.);
     }
 
     #[test]
