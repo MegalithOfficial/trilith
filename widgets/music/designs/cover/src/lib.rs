@@ -68,7 +68,9 @@ fn draw(track: Option<Track>, place: &Place) -> Scene {
         (Icon::PLAY, "Play")
     };
     let large = place.rows >= 4;
-    let (size, edge) = if large { (22., 24.) } else { (17., 18.) };
+    let (size, edge) = if large { (20., 24.) } else { (17., 18.) };
+    let wide = place.columns >= 4;
+    let from_right = |buttons: f32| w - edge - size - buttons * (2. * size + 8.);
     let bottom = h - edge - 12.;
 
     Scene::new()
@@ -118,23 +120,20 @@ fn draw(track: Option<Track>, place: &Place) -> Scene {
                 .name("played")
                 .at(edge, h - edge),
         )
-        .add(button(shape, label, size, Msg::Toggle).name("toggle").at(
-            if place.columns >= 4 {
-                w - edge - size * 3.6
-            } else {
-                w - edge - size + 4.
-            },
-            edge + size - 4.,
-        ))
-        .add_if(place.columns >= 4, || {
-            button(Icon::SKIP_FORWARD, "Next", size * 0.8, Msg::Next)
+        .add(
+            button(shape, label, size, Msg::Toggle)
+                .name("toggle")
+                .at(from_right(if wide { 1. } else { 0. }), edge + size),
+        )
+        .add_if(wide, || {
+            button(Icon::SKIP_FORWARD, "Next", size, Msg::Next)
                 .name("next")
-                .at(w - edge - size * 1.2, edge + size - 4.)
+                .at(from_right(0.), edge + size)
         })
-        .add_if(place.columns >= 4, || {
-            button(Icon::SKIP_BACK, "Previous", size * 0.8, Msg::Previous)
+        .add_if(wide, || {
+            button(Icon::SKIP_BACK, "Previous", size, Msg::Previous)
                 .name("previous")
-                .at(w - edge - size * 6., edge + size - 4.)
+                .at(from_right(2.), edge + size)
         })
 }
 
