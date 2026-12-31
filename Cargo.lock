@@ -719,6 +719,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "calendar-win95"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "trilith-design",
+ "trilith-win95",
+]
+
+[[package]]
 name = "calloop"
 version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -859,6 +868,15 @@ version = "0.3.0"
 dependencies = [
  "serde",
  "trilith-design",
+]
+
+[[package]]
+name = "clock-win95"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "trilith-design",
+ "trilith-win95",
 ]
 
 [[package]]
@@ -1445,6 +1463,15 @@ name = "disk"
 version = "0.3.0"
 dependencies = [
  "trilith",
+]
+
+[[package]]
+name = "disk-win95"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "trilith-design",
+ "trilith-win95",
 ]
 
 [[package]]
@@ -3733,6 +3760,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "music-win95"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "trilith-design",
+ "trilith-win95",
+]
+
+[[package]]
 name = "naga"
 version = "31.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5108,6 +5144,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "reviews-win95"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "trilith-design",
+ "trilith-win95",
+]
+
+[[package]]
 name = "rgb"
 version = "0.8.53"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5809,6 +5854,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "system-win95"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "trilith-design",
+ "trilith-win95",
+]
+
+[[package]]
 name = "taffy"
 version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5838,6 +5892,15 @@ version = "0.3.0"
 dependencies = [
  "serde",
  "trilith",
+]
+
+[[package]]
+name = "tasks-win95"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "trilith-design",
+ "trilith-win95",
 ]
 
 [[package]]
@@ -6266,6 +6329,13 @@ dependencies = [
  "wasmtime",
  "wasmtime-wasi",
  "zbus 5.19.1",
+]
+
+[[package]]
+name = "trilith-win95"
+version = "0.3.0"
+dependencies = [
+ "trilith-design",
 ]
 
 [[package]]

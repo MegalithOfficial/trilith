@@ -23,6 +23,7 @@ trilith = { version = "0.3.0", path = "crates/sdk" }
 trilith-icons = { version = "0.3.0", path = "crates/icons" }
 trilith-design = { version = "0.3.0", path = "crates/design" }
 trilith-runtime = { path = "crates/runtime" }
+trilith-win95 = { path = "crates/win95" }
 
 anyhow = "1.0.104"
 serde = { version = "1.0.230", features = ["derive"] }

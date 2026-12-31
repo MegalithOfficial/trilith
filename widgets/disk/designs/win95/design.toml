@@ -1,0 +1,6 @@
+id = "win95"
+for = "disk"
+facts = 1
+name = "Windows 95"
+about = "Free space as the pie from Disk Properties."
+sizes = ["2x2"]

@@ -1,0 +1,6 @@
+id = "win95"
+for = "calendar"
+facts = 1
+name = "Windows 95"
+about = "The month from Date/Time Properties."
+sizes = ["4x4"]

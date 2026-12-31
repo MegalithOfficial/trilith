@@ -1,0 +1,11 @@
+[package]
+name = "trilith-win95"
+description = "Windows and controls for the Windows 95 designs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+trilith-design.workspace = true

@@ -6,7 +6,10 @@ mod path;
 mod text;
 
 use crate::{
-    tile::glow::{Glow, Lit, count},
+    tile::{
+        glow::{Glow, Lit, count},
+        style,
+    },
     ui::input::TextInput,
 };
 use gpui::{
@@ -326,7 +329,7 @@ impl Stage {
                         .text_size(px(field.size * placed[index].scale))
                         .text_color(color(field.color))
                         .when(!field.family.is_empty(), |field_| {
-                            field_.font_family(field.family.clone())
+                            field_.font_family(style::installed(&field.family))
                         })
                         .child(input),
                 );

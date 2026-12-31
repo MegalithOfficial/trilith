@@ -1,0 +1,39 @@
+name = "Windows 95"
+font = "Microsoft Sans Serif, Trilith Arimo"
+icons = "bold"
+
+[colors]
+ink = "#dae0e0"
+quiet = "#a49a86"
+accent = "#c87922"
+warning = "#f0806a"
+fill = "#96703a"
+track = "#00000066"     # sunken fields
+heat = "#c87922"
+
+[tile]
+back = "#32302a"
+shadow = "#000000"
+border = "#7a7462"      # the raised edge
+radius = 0
+padding = 14
+gap = 10
+tight = 2
+gauge = "cells"         # the segmented progress bar
+
+[text]
+hero  = { size = 54, line = 1.05, weight = 400, fit = true }
+title = { size = 19, line = 26, weight = 700, font = "Tahoma, Trilith Arimo" }
+body  = { size = 13, line = 19, weight = 400 }
+label = { size = 13, line = 19, weight = 700, font = "Tahoma, Trilith Arimo" }
+quiet = { size = 12, line = 17, weight = 400 }
+
+[item]
+height = 28
+radius = 0
+gap = 2
+level = "cells"
+
+[motion]
+stiffness = 900
+damping = 60

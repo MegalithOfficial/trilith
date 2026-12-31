@@ -27,6 +27,7 @@ impl Files {
             });
         }
         crate::tile::style::add_fonts(fonts, cx)?;
+        crate::tile::style::add_built_in_fonts(cx)?;
         Ok(Self {
             images: folder.join("images"),
             faces,

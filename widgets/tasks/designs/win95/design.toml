@@ -1,0 +1,6 @@
+id = "win95"
+for = "tasks"
+facts = 1
+name = "Windows 95"
+about = "A list with real check boxes."
+sizes = ["4x4"]

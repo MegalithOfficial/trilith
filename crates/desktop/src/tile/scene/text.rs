@@ -26,7 +26,7 @@ pub(super) fn set(text: &Text, window: &mut Window) -> Set {
     let mut face = font(if text.family.is_empty() {
         SharedString::from("sans-serif")
     } else {
-        text.family.clone().into()
+        style::installed(&text.family).into()
     });
     face.weight = FontWeight(text.weight);
     face.fallbacks = Some(FontFallbacks::from_fonts(vec!["sans-serif".into()]));

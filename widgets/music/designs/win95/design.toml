@@ -1,0 +1,6 @@
+id = "win95"
+for = "music"
+facts = 1
+name = "Windows 95"
+about = "The CD Player."
+sizes = ["4x4"]

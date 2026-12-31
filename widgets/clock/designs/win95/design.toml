@@ -1,0 +1,6 @@
+id = "win95"
+for = "clock"
+facts = 1
+name = "Windows 95"
+about = "The time in a small window from 1995."
+sizes = ["2x2"]

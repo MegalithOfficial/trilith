@@ -1,0 +1,6 @@
+id = "win95"
+for = "reviews"
+facts = 1
+name = "Windows 95"
+about = "Pull requests in an Explorer window."
+sizes = ["8x4"]
