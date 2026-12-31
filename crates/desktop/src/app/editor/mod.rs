@@ -226,8 +226,9 @@ impl Editor {
 
     fn show(&mut self, text: String, cx: &mut Context<Self>) -> bool {
         cx.notify();
-        match toml::from_str(&text) {
-            Ok(style) => {
+        match toml::from_str::<Style>(&text) {
+            Ok(mut style) => {
+                style.settle();
                 (self.text, self.style) = (text, style);
                 (self.said, self.problem) = (None, None);
             }
@@ -261,12 +262,7 @@ impl Editor {
                 cx.notify();
             }
         }
-        let texts = sample::ROLES.map(|role| self.style.text(role).font.as_deref());
-        let used: Vec<_> = texts
-            .into_iter()
-            .flatten()
-            .chain([&*self.style.font])
-            .collect();
+        let used: Vec<_> = self.style.families.iter().map(|name| &**name).collect();
         if let Err(error) = create::settle_fonts(&self.folder, &used) {
             self.problem = Some(format!("The fonts couldn't be copied: {error:#}").into());
         }

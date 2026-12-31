@@ -12,7 +12,10 @@ use std::{
     ffi::OsString,
     hash::{DefaultHasher, Hash, Hasher},
     path::Path,
-    sync::Mutex,
+    sync::{
+        Mutex, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use trilith_icons::Weight;
 use trilith_runtime::view::Role;
@@ -95,6 +98,9 @@ pub struct Style {
     pub text: Texts,
     pub item: Item,
     pub motion: Motion,
+    /// Everything the style lists, installed or not.
+    #[serde(skip)]
+    pub families: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -326,8 +332,9 @@ impl Style {
     }
 
     fn parse(text: &str, fonts: Vec<Cow<'static, [u8]>>, cx: &App) -> Result<Self> {
-        let style: Self = toml::from_str(text)?;
+        let mut style: Self = toml::from_str(text)?;
         add_fonts(fonts, cx)?;
+        style.settle();
         static CHECKED: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
         let mut checked = CHECKED
             .lock()
@@ -347,6 +354,23 @@ impl Style {
             }
         }
         Ok(style)
+    }
+
+    /// Chooses one font from each list.
+    pub fn settle(&mut self) {
+        self.families = self.fonts().flat_map(|list| families(list)).collect();
+        let texts = &mut self.text;
+        let types = [
+            &mut texts.hero,
+            &mut texts.title,
+            &mut texts.body,
+            &mut texts.label,
+            &mut texts.quiet,
+        ];
+        let own = types.into_iter().filter_map(|kind| kind.font.as_mut());
+        for font in own.chain([&mut self.font]) {
+            *font = installed(font);
+        }
     }
 
     fn fonts(&self) -> impl Iterator<Item = &String> {
@@ -429,6 +453,47 @@ pub fn add_all_fonts(cx: &App) {
 }
 
 /// Skips the ones that were added before.
+static INSTALLED: RwLock<Option<HashSet<String>>> = RwLock::new(None);
+
+/// The names in a list like `Tahoma, Trilith Arimo`.
+fn families(list: &str) -> impl Iterator<Item = String> + '_ {
+    list.split(',').map(|name| name.trim().to_owned())
+}
+
+/// The first font of a list that is there, or else the last one.
+pub fn installed(list: &str) -> String {
+    let installed = INSTALLED.read().unwrap_or_else(|names| names.into_inner());
+    choose(list, |name| {
+        installed.as_ref().is_some_and(|names| names.contains(name))
+    })
+}
+
+fn choose(list: &str, there: impl Fn(&str) -> bool) -> String {
+    let mut last = String::new();
+    for name in families(list) {
+        if there(&name) {
+            return name;
+        }
+        last = name;
+    }
+    last
+}
+
+fn list_installed(cx: &App) {
+    let names = cx.text_system().all_font_names().into_iter().collect();
+    *INSTALLED.write().unwrap_or_else(|names| names.into_inner()) = Some(names);
+}
+
+/// Designs can use the fonts of every built-in style.
+pub fn add_built_in_fonts(cx: &App) -> Result<()> {
+    static ADDED: AtomicBool = AtomicBool::new(false);
+    if ADDED.swap(true, Ordering::Relaxed) {
+        return Ok(());
+    }
+    let fonts = BUILT_IN.iter().flat_map(|style| style.fonts);
+    add_fonts(fonts.map(|(_, font)| Cow::Borrowed(*font)).collect(), cx)
+}
+
 pub fn add_fonts(mut fonts: Vec<Cow<'static, [u8]>>, cx: &App) -> Result<()> {
     static KNOWN: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
     let mut known = KNOWN.lock().unwrap_or_else(|known| known.into_inner());
@@ -443,6 +508,7 @@ pub fn add_fonts(mut fonts: Vec<Cow<'static, [u8]>>, cx: &App) -> Result<()> {
     }
     cx.text_system().add_fonts(fonts)?;
     known.extend(sums);
+    list_installed(cx);
     Ok(())
 }
 
@@ -494,6 +560,15 @@ pub fn install(folder: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_installed_font_is_used() {
+        let list = "Tahoma, Trilith Arimo";
+        assert_eq!(choose(list, |_| true), "Tahoma");
+        assert_eq!(choose(list, |name| name != "Tahoma"), "Trilith Arimo");
+        assert_eq!(choose(list, |_| false), "Trilith Arimo");
+        assert_eq!(choose("Tahoma", |_| false), "Tahoma");
+    }
 
     #[test]
     fn built_in_styles_parse() {
