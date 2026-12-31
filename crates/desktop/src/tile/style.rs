@@ -49,7 +49,7 @@ macro_rules! built_in {
     };
 }
 
-const BUILT_IN: [BuiltIn; 6] = [
+const BUILT_IN: [BuiltIn; 7] = [
     built_in!(
         "glass",
         "OFL-IBMPlex.txt",
@@ -83,6 +83,12 @@ const BUILT_IN: [BuiltIn; 6] = [
         "OFL-Nunito.txt",
         "Nunito-Bold.ttf",
         "Nunito-Black.ttf"
+    ),
+    built_in!(
+        "win95",
+        "OFL-Arimo.txt",
+        "Arimo-Regular.ttf",
+        "Arimo-Bold.ttf"
     ),
 ];
 

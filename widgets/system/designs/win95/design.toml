@@ -1,0 +1,6 @@
+id = "win95"
+for = "system"
+facts = 1
+name = "Windows 95"
+about = "Load as blocks that fill up."
+sizes = ["4x2"]
